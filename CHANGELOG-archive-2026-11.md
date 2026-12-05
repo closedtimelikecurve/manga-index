@@ -4072,7 +4072,7 @@ APP 轴升到 **3.7.114**（`versionName`；`versionCode` 仍是 yyMMddHH 自动
 4 条测试钉住"跨压缩率指纹一致""不同页指纹不同""只报成对不报单个""保留份判据"。全量 **977 项通过**。
 ## 2026-11-01 · 面板 3.6.207 / APP 3.7.113（未变）/ API 1 · 清掉 Gradle 家目录里用不着的 9.7.0（C 盘 3.0GB→1.7GB）；说清它为什么在 C 盘
 
-3.6.206 只清了 `android/`（预算内）。预算**之外**还有一头：`C:\Users\33573\.gradle` 3.0GB。
+3.6.206 只清了 `android/`（预算内）。预算**之外**还有一头：`C:\Users\<用户>\.gradle` 3.0GB。
 它不是谁"搬"到 C 盘的——那是 **Gradle 用户家目录的默认位置**（`%USERPROFILE%\.gradle`，
 全用户共享、第一次构建自建）。仓库里 `android/toolchain/` 只放"版本要钉死"的东西
 （SDK / JDK / Gradle 发行版），依赖缓存与 transform 产物由 Gradle 自己管，默认就落在用户目录。
@@ -4126,7 +4126,7 @@ in 1m 13s`（35 tasks），删除后 `BUILD SUCCESSFUL in 28s`（35 tasks 全部
 `gradle-8.11.1`（离线构建的发行版）、`jdk17`（除 src.zip 外）、`platform-tools` 17MB（adb，
 脚本零引用，留作手工装卸兜底）。
 
-**还剩一头大象在预算之外**：`C:\Users\33573\.gradle` 有 **3.0GB**（`caches` 2.8GB 装的是
+**还剩一头大象在预算之外**：`C:\Users\<用户>\.gradle` 有 **3.0GB**（`caches` 2.8GB 装的是
 AGP/Kotlin/Compose 依赖）。它是**离线构建赖以生存的东西**，删了 `--offline` 就构建不了，
 所以本轮不碰；要压它只能配 Gradle 的缓存保留策略（`org.gradle.cache.cleanup`）或定期
 `gradle --stop` 后清 `caches/` 下旧版本，属于另一件事。
