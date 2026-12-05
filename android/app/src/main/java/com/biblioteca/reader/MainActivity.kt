@@ -227,8 +227,7 @@ fun App() {
         SettingsScreen(s.serverUrl, s.token,
             onSaved = { u, t -> s.onSettingsSaved(u, t) },
             onBack = { s.showSettings = false },
-            versionLabel = "${s.currentVersionName()}（${s.currentVersionCode()}）",
-            onCheckUpdate = { s.checkUpdate(force = true) })
+            versionLabel = "${s.currentVersionName()}（${s.currentVersionCode()}）")
         return
     }
     AppEffects(s)
@@ -259,9 +258,9 @@ fun AppEffects(s: AppState) {
             delay(if (s.inForeground) 3_000 else 1_000)
         }
     }
-    // 3.7.64：更新检查不再只挂在"首页加载成功"这一条路上——启动查一次、恢复联网再查一次
-    LaunchedEffect(Unit) { s.checkUpdate() }
-    LaunchedEffect(s.online) { if (s.online == true) s.checkUpdate() }
+    // 3.7.64：兼容性检查不再只挂在"首页加载成功"这一条路上——启动查一次、恢复联网再查一次
+    LaunchedEffect(Unit) { s.checkCompatAsync() }
+    LaunchedEffect(s.online) { if (s.online == true) s.checkCompatAsync() }
     // 3.7.80：启动时静默对齐**本端**背景（换手机/清缓存后仍能拿回选好的那张）。
     // 失败不打扰（离线是常态）；进主题/图库页会显式重试并把失败原因显示出来。
     LaunchedEffect(Unit) { withContext(Dispatchers.IO) { ThemeActions.syncOnStart(ctx) } }
@@ -386,7 +385,6 @@ fun AppContent(s: AppState) {
     AppRemoveOriginalDialog(s)
     AppDownloadBanner(s)
     AppCompatDialog(s)
-    AppUpdateDialog(s)
 }
 
 @Composable
@@ -466,8 +464,8 @@ private fun ClearCacheDialog(cacheMb: Float, shelfCount: Int,
 @Composable
 fun SettingsScreen(url: String, token: String, onSaved: (String, String) -> Unit,
                    onBack: () -> Unit = {},
-                   // 3.7.64：手动检查更新（自动检查可能因为启动时离线而错过）
-                   versionLabel: String = "", onCheckUpdate: () -> Unit = {}) {
+                   // 3.7.64：设置页底部展示本机版本号
+                   versionLabel: String = "") {
     val ctx0 = LocalContext.current
     var u by remember { mutableStateOf(url) }
     var t by remember { mutableStateOf(token) }
@@ -510,7 +508,7 @@ fun SettingsScreen(url: String, token: String, onSaved: (String, String) -> Unit
                     modifier = Modifier.padding(top = 10.dp))
             }
             ClearIdentityRow(url)
-            if (versionLabel.isNotEmpty()) VersionCheckRow(versionLabel, onCheckUpdate)
+            if (versionLabel.isNotEmpty()) VersionLabelRow(versionLabel)
         }
     }
 }
@@ -548,19 +546,11 @@ private fun ClearIdentityRow(url: String) {
             .padding(vertical = 4.dp))
 }
 
-/** 设置页底部的版本行 + 手动检查更新（3.7.64 抽出：SettingsScreen 行数预算）。 */
+/** 设置页底部的版本行（3.9.18 起只剩展示：面板不再派发 APK，"检查更新"按钮随之移除）。 */
 @Composable
-private fun VersionCheckRow(versionLabel: String, onCheckUpdate: () -> Unit) {
+private fun VersionLabelRow(versionLabel: String) {
     Spacer(Modifier.height(16.dp))
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(AppI18n.s("当前版本") + " $versionLabel", color = Color(0xFF9A8FB8), fontSize = 12.sp,
-            modifier = Modifier.weight(1f))
-        Text(AppI18n.s("检查更新"), color = ACCENT2, fontSize = 12.5.sp,
-            modifier = Modifier.clip(RoundedCornerShape(999.dp))
-                .border(1.dp, ACCENT2, RoundedCornerShape(999.dp))
-                .clickable { onCheckUpdate() }
-                .padding(horizontal = 12.dp, vertical = 6.dp))
-    }
+    Text(AppI18n.s("当前版本") + " $versionLabel", color = Color(0xFF9A8FB8), fontSize = 12.sp)
 }
 
 /** 保存并连接（3.7.46 抽出原嵌套 save）：校验地址 → 握手 /api/config → 反馈结果。 */

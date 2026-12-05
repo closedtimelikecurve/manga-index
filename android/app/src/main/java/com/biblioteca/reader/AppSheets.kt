@@ -446,21 +446,3 @@ internal fun AppCompatDialog(s: AppState) {
             confirmButton = { TextButton(onClick = { s.compatMsg = "" }) { Text(AppI18n.s("知道了")) } })
     }
 }
-
-@Composable
-internal fun AppUpdateDialog(s: AppState) {
-    s.updateInfo?.let { v ->
-        AlertDialog(onDismissRequest = { s.updateInfo = null },
-            title = { Text(AppI18n.sf("发现新版本 v%1", v.versionName)) },
-            text = { Text(if (s.updateMsg.isEmpty())
-                AppI18n.sf("检测到服务器派发的新版 App（%1 MB），当前版本较旧。\n是否下载并安装？", v.size / 1048576)
-                else s.updateMsg) },
-            confirmButton = { TextButton(onClick = { s.doUpdate(v) }) { Text(AppI18n.s("立即更新")) } },
-            dismissButton = {
-                TextButton(onClick = {
-                    s.prefs.edit().putInt("dismissed_version", v.versionCode).apply()
-                    s.dismissedVersion.intValue = v.versionCode; s.updateInfo = null
-                }) { Text(AppI18n.s("暂不更新")) }
-            })
-    }
-}

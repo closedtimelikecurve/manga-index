@@ -147,10 +147,6 @@ class AppState(
     var inboxSnap by mutableStateOf<Api.InboxSnapshot?>(null)
     val statsScroll = ScrollState(0)
 
-    var updateInfo by mutableStateOf<Api.AppVersionInfo?>(null)
-    var updateMsg by mutableStateOf("")
-    var updateChecking by mutableStateOf(false)
-    val dismissedVersion = mutableIntStateOf(prefs.getInt("dismissed_version", 0))
     var compatTitle by mutableStateOf("")
     var compatMsg by mutableStateOf("")
     var compatShown by mutableStateOf(false)
@@ -335,7 +331,7 @@ class AppState(
                     val m = withContext(Dispatchers.IO) { Api.libraryMeta() }
                     libRev = m.rev; libScannedAt = m.scannedAt
                 } catch (_: Exception) { }
-                checkUpdate()
+                checkCompatAsync()
             } catch (e: Exception) { homeError = e.message ?: e.toString() }
             homeLoadTick++   // 3.7.66 成功失败都落一拍，HomeScreen 据此收起下拉刷新箭头
         }
@@ -535,24 +531,6 @@ class AppState(
                 homeOriginals = try { withContext(Dispatchers.IO) { Api.originals() } } catch (_: Exception) { null }
                 nav(Screen.TagWorks("original", canon))
             } catch (e: Exception) { addOriginalMsg = AppI18n.sf("创建失败：%1", e.message) }
-        }
-    }
-
-    fun doUpdate(v: Api.AppVersionInfo) {
-        updateInfo = null; updateMsg = AppI18n.s("下载中…")
-        scope.launch {
-            try {
-                val apk = java.io.File(ctx.cacheDir, "update.apk")
-                withContext(Dispatchers.IO) { Api.downloadTo(v.apkUrl, apk) }
-                updateMsg = ""
-                val uri = androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".fileprovider", apk)
-                val intent = android.content.Intent(android.content.Intent.ACTION_VIEW)
-                    .setDataAndType(uri, "application/vnd.android.package-archive")
-                    .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                ctx.startActivity(intent)
-            } catch (e: Exception) {
-                updateMsg = ""; android.widget.Toast.makeText(ctx, AppI18n.sf("更新失败：%1", e.message), android.widget.Toast.LENGTH_SHORT).show()
-            }
         }
     }
 

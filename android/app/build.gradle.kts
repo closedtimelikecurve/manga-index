@@ -19,18 +19,16 @@ plugins {
 // 3.7.140：**光按时间生成不够**。上一版产物是 26110949——"49 时"根本不存在，
 // 说明它不是本公式的产物（手工 -Pvc 或时钟异常）。此时按时间算出的 26110920 **小于**它，
 // Android 会把新包当降级、直接拒绝覆盖安装，用户表现为"更新点了没反应"。
-// 所以取"时间码"与"app_releases 里已有 APK 的最大 versionCode + 1"的较大者：
-// 时间码正常时就是时间码，一旦出现异常大值就沿着它继续递增，不会再回落。
-val releasedCodes: List<Int> = runCatching {
-    val dir = rootProject.projectDir.parentFile?.resolve("app_releases")
-    (dir?.listFiles() ?: emptyArray()).mapNotNull { f ->
-        Regex("-([0-9]{6,})\\.apk$").find(f.name)?.groupValues?.get(1)?.toIntOrNull()
-    }
-}.getOrDefault(emptyList())
+// 所以取"时间码"与"基线 + 1"的较大者，一旦出现异常大值就沿着它继续递增，不会再回落。
+//
+// 3.9.18：基线不再读 `app_releases/`。面板已不再派发 APK（`/api/app-version` 下线），
+// APK 改为随 GitHub Releases 独立发布，本地没有那个目录了；兜底基线固定为 26112016
+// ——历史发布过的最大 versionCode，保住"不会回落到它之下"这条约束。
+val versionCodeBaseline = 26112016
 
 val autoVersionCode: Int = (project.findProperty("vc") as String?)?.toIntOrNull()
     ?: maxOf(SimpleDateFormat("yyMMddHH", Locale.US).format(Date()).toInt(),
-             (releasedCodes.maxOrNull() ?: 0) + 1)
+             versionCodeBaseline + 1)
 
 android {
     namespace = "com.biblioteca.reader"
@@ -42,7 +40,7 @@ android {
         // 面板轴与 APP 轴互相独立（分轴版号）：versionName 不再要求等于面板 VERSION/PANEL_VERSION；
         // 与面板的接口兼容性由 APP_API_LEVEL（Api.kt）↔ /api/config 的 apiLevel/minAppApi 判定。
         versionCode = autoVersionCode
-        versionName = "3.9.17"
+        versionName = "3.9.18"
     }
     buildFeatures { compose = true }
     compileOptions {

@@ -19,10 +19,10 @@
                runtime\\       <- 随包解释器 + 依赖 + UnRAR.exe
                panel\\ routes\\ services\\ static\\ ...
 
-3. **载荷来源是公开快照**（默认 `<公开快照目录>\\_app`），不是主库：
-   主库里有 N站/E站/wnacg 适配、真实 token、本机 config.json 与 meta.db，
-   那些不该进发行包。公开快照本身已经被 `scripts/make_public_snapshot.py`
-   洗过（token → 占位、`D:\\<文库根>` → `<文库根>`、私有站点适配剔除）。
+3. **载荷来源就是这个仓库本身**：`installer/` 从 3.10.1 起归公开仓库维护，
+   `build.py` 直接在公开树的克隆里跑，载荷默认取仓库根（`PROG_DIR`）。私有主库
+   里没有 `installer/` 副本，也不需要——它只服务使用者，开发者不合包。
+   `--source` 仍可指向别处（例如另一份已清洗的快照）。
 
 4. 体积控制：`runtime\\` 里跳过 `__pycache__`；`tests/ android/ .github/
    .agents/` 不进包（源码仓的东西，用户用不上）。
@@ -57,30 +57,32 @@ LANG_FILE = os.path.join(HERE, "languages", "ChineseSimplified.isl")
 EXE_NAME = "Index Desktop.exe"
 
 def _guess_source():
-    """猜载荷来源：优先公开快照，其次主库本身。"""
-    parent = os.path.dirname(PROG_DIR)                 # ...\index
-    cands = [
-        os.path.join(parent, "index-public", "_app"),   # 与主库平级
-        os.path.join(os.path.dirname(parent), "index-public", "_app"),
-        PROG_DIR,                                       # 直接用主库（会带上私有适配）
-    ]
-    for c in cands:
-        if os.path.isdir(c) and os.path.exists(os.path.join(c, "app.py")):
-            return c
+    """载荷来源：默认就是本仓库根（公开树），环境变量 INDEX_PUBLIC_DIR 可覆盖。"""
     return PROG_DIR
 
 
 DEFAULT_SOURCE = os.environ.get("INDEX_PUBLIC_DIR") or _guess_source()
 
 # 不进安装包：源码仓/开发用的东西
-SKIP_DIRS = {"tests", "android", ".github", ".agents", ".git", "__pycache__",
+SKIP_DIRS = {"tests", "android", ".github", ".agents", ".githooks", ".git", "__pycache__",
              ".pytest_cache", ".idea", ".venv", "build", "dist", "runtime",
              "installer", "app_releases", "backups", "_cache", "_state",
-             "_logs", "_inbox", "_rescue", "ilD", ".workbuddy", ".zcode"}
+             "_logs", "_inbox", "_rescue", "ilD", ".workbuddy", ".zcode",
+             # 开发环境的配套：文档、脚本、迁移工具（运行期不 import 它们，
+             # 唯一真依赖 migrate.py ↔ migrations/，两者一起剔除）
+             "docs", "scripts", "migrations"}
 # 不进安装包：本机状态与密钥（公开快照里本来也没有，主库直构时兜底）
 SKIP_FILES = {"config.json", "meta.db", "meta.db-wal", "meta.db-shm",
-              ".nh_secrets.json", ".eh_secrets.json", "mutate.lock"}
-SKIP_PREFIXES = ("pending_", "jm_id_map", "crawl_list_", "crawl_log")
+              ".nh_secrets.json", ".eh_secrets.json", "mutate.lock",
+              # 开发环境文件：安装包只给使用者，不给开发者
+              "AGENTS.md", "pytest.ini", "ruff.toml", "migrate.py",
+              "requirements.txt", "requirements-dev.txt",
+              ".gitattributes", ".gitignore", ".python-version",
+              # 三语 README 与协作文档：安装完后由 installer/README.txt 说明用法，
+              # 源码级文档（含开发命令）一律不进包
+              "README.en.md", "README.ja.md", "SECURITY.md", "CONTRIBUTING.md"}
+SKIP_PREFIXES = ("pending_", "jm_id_map", "crawl_list_", "crawl_log",
+                 "CHANGELOG")  # CHANGELOG.md 与 CHANGELOG-archive-*.md 都是开发史
 
 
 def say(msg):
@@ -182,7 +184,7 @@ def copy_runtime(src):
             rt_src = cand
             break
     if rt_src is None:
-        raise SystemExit("找不到 runtime\\（先在主库跑 installer/prepare_runtime.py）")
+        raise SystemExit("找不到 runtime\\（先在仓库根跑 installer/prepare_runtime.py）")
     rt_dst = os.path.join(PAYLOAD_DIR, "runtime")
     n = 0
     total = 0
@@ -264,37 +266,16 @@ def _parse_args():
     a = ap.parse_args()
     src = os.path.abspath(a.source)
     if not os.path.isdir(src):
-        raise SystemExit("载荷源目录不存在：%s\n（先用 scripts/make_public_snapshot.py 生成快照，"
-                         "或用 --source 指主库）" % src)
+        raise SystemExit("载荷源目录不存在：%s\n（默认取本仓库根；用 --source 改指向）" % src)
     return a, src
 
 
-def _apk_dir(src):
-    """安卓客户端 APK：有就带上，面板 /app-releases/ 才能派发。"""
-    for cand in (os.path.join(src, "app_releases"), os.path.join(PROG_DIR, "app_releases")):
-        if not os.path.isdir(cand):
-            continue
-        apks = sorted(x for x in os.listdir(cand) if x.lower().endswith(".apk"))
-        if apks:
-            return cand, apks
-    return None, []
-
-
-def _copy_apks(src):
-    apk_dir, apks = _apk_dir(src)
-    if not apks:
-        say("      APK      无（跳过）")
-        return
-    dst_dir = os.path.join(PAYLOAD_DIR, "app_releases")
-    os.makedirs(dst_dir, exist_ok=True)
-    for x in apks:
-        s = os.path.join(apk_dir, x)
-        shutil.copy2(s, os.path.join(dst_dir, x))
-        say("      APK      %s / %.1f MB" % (x, os.path.getsize(s) / 1048576))
-
-
 def _stage_payload(src):
-    """铺载荷：应用本体 + runtime + 外壳 exe + APK + 示例配置。返回外壳路径。"""
+    """铺载荷：应用本体 + runtime + 外壳 exe + 示例配置。返回外壳路径。
+
+    3.9.18 起不再带 APK：面板本身不做 APK 派发（`/api/app-version` 已下线），
+    APK 改为随 GitHub Releases 独立发布，使用者从发布页下载。
+    """
     exe_src = os.path.join(PROG_DIR, "dist", EXE_NAME)
     say("[2/4] 铺载荷 → %s" % PAYLOAD_DIR)
     if os.path.isdir(STAGE_DIR):
@@ -306,7 +287,6 @@ def _stage_payload(src):
     say("      运行时   %d 文件 / %.1f MB" % (n2, b2 / 1048576))
     shutil.copy2(exe_src, os.path.join(PAYLOAD_DIR, EXE_NAME))
     say("      外壳     %s / %.1f MB" % (EXE_NAME, os.path.getsize(exe_src) / 1048576))
-    _copy_apks(src)
     # 开箱即用：塞一份示例配置，用户照它改就行（真 config.json 首次运行自动生成）
     cfg_example = os.path.join(src, "config.example.json")
     if os.path.exists(cfg_example):

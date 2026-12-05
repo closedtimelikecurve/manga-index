@@ -1,4 +1,4 @@
-name: Bug 报告
+﻿name: Bug 报告
 description: 功能不正常、报错、页面白屏等
 labels: ["bug"]
 body:
@@ -7,7 +7,7 @@ body:
       value: |
         提之前先确认两件事：
         1. `VERSION` 文件里的版本号是最新的；
-        2. 用 `python scripts/test_panel.py start` 起的隔离实例也能复现（排除文库数据本身的问题）。
+        2. 重启一次面板后仍然能复现（排除端口占用、缓存未刷新这类偶发问题）。
 
         涉及安全问题的**不要发在这里**，请看 [SECURITY.md](../blob/main/SECURITY.md)。
 

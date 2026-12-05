@@ -77,20 +77,13 @@ D:\my-library\          ← 文库根
 [jmcomic](https://github.com/hect0x7/JMComic-Crawler-Python) 库，需 `pip install jmcomic`）。
 其余适配不随本仓库分发；面板会按实际可用的任务自动收窄界面。
 
-## 开发
+## 发布与更新
 
-- 工程纪律与量化预算：[`docs/engineering-discipline.md`](docs/engineering-discipline.md)
-  —— 文件行数、函数行数与圈复杂度都是**机器判定**的，由 `scripts/quality_gate.py` + 测试执行
-- 结构地图：[`docs/architecture.md`](docs/architecture.md)
-- 发布历史：[`CHANGELOG.md`](CHANGELOG.md)
-
-```bat
-pip install -r requirements.txt -r requirements-dev.txt
-python scripts/quality_gate.py     :: 工程纪律闸门
-python -m pytest tests/ -q         :: 回归测试
-python -m ruff check .             :: 静态检查（辅助提示）
-git config core.hooksPath .githooks  :: 可选：提交前自动跑闸门
-```
+- **发布历史**：[`CHANGELOG.md`](CHANGELOG.md)
+- **Windows 安装包与 Android APK**：都挂在
+  [Releases](https://github.com/closedtimelikecurve/manga-index/releases) 页上，按需下载。
+  安装包自带 Python 运行时与全部依赖，装完即用，不需要另装 Python。
+- 面板本身**不做** APP 分发：手机端 APK 只从 Releases 页取，不经过面板。
 
 ## 已知限制
 
@@ -99,10 +92,11 @@ git config core.hooksPath .githooks  :: 可选：提交前自动跑闸门
 - 首次扫描大文库较慢，缩略图按需生成
 - `meta.db` 是唯一事实源，升级前建议自行备份
 
-## 安全
+## 反馈
 
-发现安全问题请按 [`SECURITY.md`](SECURITY.md) 私下报告，不要开公开 issue。
-威胁模型（令牌门禁 / 局域网暴露 / 扫码配对 / 路径穿越 / 外接下载器）在那份文件里列了表。
+- 功能不正常 / 报错：[开 issue](https://github.com/closedtimelikecurve/manga-index/issues/new/choose)，
+  按模板填版本、环境、现象与相关日志（发之前抹掉令牌与本地路径）
+- 安全问题是**私下**报告，见 [`SECURITY.md`](SECURITY.md)
 
 ## License
 

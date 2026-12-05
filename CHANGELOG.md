@@ -1,34 +1,37 @@
-# 更新日志（CHANGELOG）
+# 更新日志
 
-本项目由多个 agent 协作维护。**任何结构性/行为性改动都必须在此追加条目**，格式：日期 + 改动者 + 分类列表。
+本文件按版本倒序记录**使用者能感知到的改动**：新增什么、修了什么、怎么验证的。
+条目正文与主仓库逐字一致，更早的版本条目已随月度归档移出本发行版。
 
-> **改动的规则不在这里。** 2026-10-18 起，所有过程纪律（版本三轴、提交纪律、双端对齐、
-> 文件/函数量化预算 `600 行 · 80 行 · cc 15`、静默异常、豁免流程、工具兜底）统一收录在
-> **[`docs/engineering-discipline.md`](docs/engineering-discipline.md)**，并由
-> `scripts/quality_gate.py` + `tests/test_engineering_rules.py` 机器判定。
->
-> 本文件只管一件事：**哪一版改了什么、为什么、怎么验证的**。历史沿用的"beta/攒批"机制已于
-> 2026-09-22 废止（分轴版号、改动即时升号），历史条目原样保留、不追改。
->
-> 提交前的最低要求（细则见纪律文件）：全量 `pytest tests/ -q` 通过（当前 334+ 项）且
-> `python scripts/quality_gate.py` 通过；运行时产物与 `config.json` / `待爬*.txt` 不入库；
-> `app_releases/` 同刻只留 1 个 APK。
+安装包与安卓安装文件都在 [Releases](https://github.com/closedtimelikecurve/manga-index/releases) 页。
 
-# ---- 2.6.0 周期条目（2026-09-19 ~ ；beta/攒批机制已废除，不再分"测试/正式"） ----
+## 2026-12-05 · 面板 3.10.1 / APP 3.9.18 / API 1 · 开发环境不随包不公开、APK 改为独立发布（DeepSeek-V4.1-Flash）
 
-
-**历史条目归档索引**（正文、署名、日期逐字保留，未作改动）：
-
-| 归档文件 | 覆盖 | 条目 | 条目行数 |
-|---|---|---:|---:|
-| [`CHANGELOG-archive-2026-09.md`](CHANGELOG-archive-2026-09.md) | 2026-09-09 ~ 09-30（含 2 条「搁置事项」） | 70 | 1,374 |
-| [`CHANGELOG-archive-2026-10.md`](CHANGELOG-archive-2026-10.md) | 2026-10-01 ~ 10-31 | 271 | 8,711 |
-| [`CHANGELOG-archive-2026-11.md`](CHANGELOG-archive-2026-11.md) | 2026-11-01 ~ 11-15 | 117 | 4,198 |
-
-> 按物理月份块切分（3.6 段跨 10~11 月，按 minor 归档等于没切）；主文件只留最近 15 条
-> （≈1.2 万 token），更早的按月落归档（工具 `scripts/changelog_tool.py`）。
-> 归档原因见 `docs/optimization-plan-2026-11-03.md`，
-> **写日志力求简洁**见 `docs/engineering-discipline.md` §4.12。
+- **面板不再做 APK 派发。** `/api/app-version` 与 `/app-releases/<name>` 两条免令牌路由、
+  `app.py` 的 `APP_RELEASES_DIR` / `_APK_VER_RE`、`services/server.py` 的启动清理
+  `_prune_apk_releases()` 一起下线；`scripts/dispatch_apk.bat` 删除，`app_releases/` 目录清空。
+  安卓端同步删掉 `Api.appVersion()` / `Api.AppVersionInfo` / `AppState.doUpdate()` /
+  `AppUpdateDialog` / `VersionCheckRow` 的更新按钮，只保留 `checkCompat()` 的兼容性提示。
+  APK 从此走 GitHub Releases 独立分发，不再依赖面板当更新服务器。
+- **安装包归公开仓库维护，私有库不留副本。** `installer/` 七个文件从私有库切出跟踪并入
+  `.gitignore`，公开库那一份成为唯一权威源；构建链改在主库克隆里跑（`build.py` 的
+  `_guess_source()` 直接返回 `PROG_DIR`）。`git mv installer/_sync_public.py scripts/sync_public.py`。
+- **安装包与公开库双双剔除开发环境。** `build.py` 的 `SKIP_DIRS` 补 `docs/ scripts/
+  migrations/ .githooks/`，`SKIP_FILES` 补 `AGENTS.md pytest.ini ruff.toml migrate.py
+  requirements*.txt README.en.md README.ja.md SECURITY.md CONTRIBUTING.md .gitattributes
+  .gitignore .python-version`，`SKIP_PREFIXES` 补 `CHANGELOG`：载荷从 2727 文件 / 259.9 MB
+  降到 **2642 文件 / 239.7 MB**，实测装完 `_app` 里没有任何开发残留。
+  公开树侧由 `make_public_snapshot.py` 按前缀剔 `tests/ scripts/ docs/ .agents/ .githooks/
+  migrations/`（保留 README 引用的两张截图），`CHANGELOG.md` 只留版本条目、头部换成面向
+  使用者的说明；CI 与 `CONTRIBUTING.md` / `requirements-dev.txt` / PR 模板一并撤掉，
+  公开树从 565 文件降到 **319 文件**。
+- **安装器恢复目录选择。** `index.iss` 显式 `DisableDirPage=no`——Inno 的默认是 `auto`，
+  同一 AppId 装过就记住上次目录并跳过该页，这正是「根本没能选择安装目录」的成因。
+- **验证**：`pytest tests/ -q` 2574 passed；`quality_gate` 523 文件通过；公开库
+  `build.py` 全流程打出 `Index-Setup-3.10.1.exe`（**77.7 MB**，去 APK 后比 3.10.0 小 17.6 MB）；
+  静默安装 exit 0、装好即起 `/api/config` 返 200 / `diskVersion=3.10.1`、`/api/app-version`
+  与 `/app-releases/*` 均 404；向导逐页实测出现「选择目标位置」与「选择附加任务」两页，
+  桌面快捷方式指向 `_app\Index Desktop.exe`；卸载 exit 0 且零残留、`config.json` 与作品目录保留。
 
 ## 2026-12-05 · 面板 3.10.0 / APP 3.9.17（未变）/ API 1 · Windows 安装包：解释器与依赖随身带（DeepSeek-V4.1-Flash）
 

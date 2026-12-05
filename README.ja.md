@@ -88,21 +88,13 @@ Web UI の「リストダウンローダー」→「外部ダウンローダー�
 （`pip install jmcomic`）を利用します。その他のアダプタは配布されません。
 パネルは実際に利用可能なタスクに合わせて UI を自動的に絞り込みます。
 
-## 開発
+## リリース
 
-- 開発規約と定量的な予算: [`docs/engineering-discipline.md`](docs/engineering-discipline.md)
-  —— ファイル行数・関数行数・循環的複雑度は `scripts/quality_gate.py` とテストによって
-  **機械的に判定**されます
-- 構造マップ: [`docs/architecture.md`](docs/architecture.md)
-- リリース履歴: [`CHANGELOG.md`](CHANGELOG.md)
-
-```bat
-pip install -r requirements.txt -r requirements-dev.txt
-python scripts/quality_gate.py     :: 開発規約ゲート
-python -m pytest tests/ -q         :: 回帰テスト
-python -m ruff check .             :: 静的チェック（補助）
-git config core.hooksPath .githooks  :: 任意: コミット前にゲートを実行
-```
+- **リリース履歴**: [`CHANGELOG.md`](CHANGELOG.md)
+- **Windows インストーラーと Android APK** はどちらも
+  [Releases](https://github.com/closedtimelikecurve/manga-index/releases) ページで公開しています。
+  インストーラーは Python ランタイムと依存関係を同梱しているため、別途 Python を入れる必要はありません。
+- パネルは **APK を配布しません**。スマートフォン版は Releases からのみ入手します。
 
 ## 既知の制限
 
@@ -113,11 +105,11 @@ git config core.hooksPath .githooks  :: 任意: コミット前にゲートを�
 - 大きなライブラリの初回スキャンは時間がかかります。サムネイルは必要時に生成されます
 - `meta.db` が唯一の情報源です。アップグレード前にバックアップを取ってください
 
-## セキュリティ
+## フィードバック
 
-脆弱性は公開 issue ではなく [`SECURITY.md`](SECURITY.md) の手順で非公開に報告してください。
-同ファイルに脅威モデル（トークンゲート / LAN 公開 / QR ペアリング / パストラバーサル /
-外部ダウンローダー）を記載しています。
+- 不具合・エラー: [issue を作成](https://github.com/closedtimelikecurve/manga-index/issues/new/choose)
+  し、バージョン・環境・現象・ログを記入してください（トークンとローカルパスは伏せてください）
+- セキュリティ報告は**非公開**で。[`SECURITY.md`](SECURITY.md) を参照してください
 
 ## ライセンス
 

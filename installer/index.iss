@@ -55,6 +55,10 @@ VersionInfoVersion={#MyAppVersion}.0
 VersionInfoProductVersion={#MyAppVersion}.0
 VersionInfoDescription={#AppVerName} 安装程序
 DefaultDirName={autopf}\Index
+; **必须显式写 no**：Inno 默认 DisableDirPage=auto，含义是「同一 AppId 已经装过一次
+; 就记住上次的目录、跳过目录页」。用户第二次跑向导会直接看不到「选择安装目录」那一页
+; （实测踩到：以为安装包不支持自选目录）。改成 no 后每次安装都显示目录页。
+DisableDirPage=no
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 ; 默认按用户装（{localappdata}\Programs\Index）：面板首次运行要往 _app\

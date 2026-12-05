@@ -22,7 +22,7 @@ import time
 import unicodedata
 import zipfile
 
-from flask import g, jsonify, request, send_file, send_from_directory
+from flask import g, jsonify, request, send_file
 from werkzeug.datastructures import FileStorage
 
 import common
@@ -228,34 +228,6 @@ def api_export_file():
     return resp
 
 
-def api_app_version():
-    """返回 app_releases/ 内最新 APK 信息（versionCode 取文件名末段数字或默认 0）。"""
-    import app
-    best = None
-    try:
-        for n in os.listdir(app.APP_RELEASES_DIR):
-            m = app._APK_VER_RE.match(n)
-            if not m:
-                continue
-            code = int(m.group(4) or 0)
-            ver = f"{m.group(1)}.{m.group(2)}.{m.group(3)}"
-            if best is None or code > best["versionCode"]:
-                best = {"versionName": ver, "versionCode": code,
-                        "apkUrl": "/app-releases/" + n, "file": n,
-                        "size": os.path.getsize(os.path.join(app.APP_RELEASES_DIR, n))}
-    except OSError:
-        pass
-    return jsonify({"ok": True, "latest": best})
-
-
-def api_app_release_download(name):
-    """下载 APK（受 token 闸门保护；文件名白名单校验，仅允许 app_releases 内的 .apk）。"""
-    import app
-    if "/" in name or ".." in name or not name.lower().endswith(".apk"):
-        return jsonify({"ok": False, "message": "非法文件名"}), 400
-    return send_from_directory(app.APP_RELEASES_DIR, name, as_attachment=True)
-
-
 def api_config_post():
     import app
     body = request.get_json(silent=True) or {}
@@ -311,8 +283,6 @@ ROUTES = [
     ('get', '/api/backup/export', api_backup_export, False),
     ('get', '/api/export/manifest', api_export_manifest, False),
     ('get', '/api/export/file', api_export_file, False),
-    ('get', '/api/app-version', api_app_version, False),
-    ('get', '/app-releases/<path:name>', api_app_release_download, False),
     ('post', '/api/config', api_config_post, True),
     ('post', '/api/config/rotate-token', api_rotate_token, False),
 ]

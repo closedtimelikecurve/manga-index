@@ -316,10 +316,6 @@ object Api {
         .build()
 
 
-    data class AppVersionInfo(val versionName: String, val versionCode: Int,
-                              val apkUrl: String, val size: Long)
-
-
     /** 面板版本与接口级别（分轴版号：面板号 ≠ APP 号，靠 apiLevel 判兼容） */
     data class ServerInfo(val panelVersion: String, val apiLevel: Int, val minAppApi: Int)
 

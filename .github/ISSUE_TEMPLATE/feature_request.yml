@@ -1,4 +1,4 @@
-name: 功能建议
+﻿name: 功能建议
 description: 想要的新能力或体验改进
 labels: ["enhancement"]
 body:
@@ -36,5 +36,5 @@ body:
     attributes:
       label: 参与意愿
       options:
-        - label: 我愿意提 PR 实现（会先读 docs/engineering-discipline.md）
+        - label: 我愿意提 PR 实现
           required: false

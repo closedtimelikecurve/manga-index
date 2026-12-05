@@ -87,21 +87,13 @@ public [jmcomic](https://github.com/hect0x7/JMComic-Crawler-Python) library (`pi
 Other adapters are not distributed here; the panel narrows its UI to whatever tasks are actually
 available.
 
-## Development
+## Releases
 
-- Engineering rules and quantitative budgets: [`docs/engineering-discipline.md`](docs/engineering-discipline.md)
-  — file length, function length and cyclomatic complexity are **machine-enforced** by
-  `scripts/quality_gate.py` plus the test suite
-- Architecture map: [`docs/architecture.md`](docs/architecture.md)
-- Release history: [`CHANGELOG.md`](CHANGELOG.md)
-
-```bat
-pip install -r requirements.txt -r requirements-dev.txt
-python scripts/quality_gate.py     :: engineering gate
-python -m pytest tests/ -q         :: regression tests
-python -m ruff check .             :: static checks (advisory)
-git config core.hooksPath .githooks  :: optional: run the gate before each commit
-```
+- **Release history**: [`CHANGELOG.md`](CHANGELOG.md)
+- **Windows installer and Android APK** are both published on the
+  [Releases](https://github.com/closedtimelikecurve/manga-index/releases) page. The installer bundles
+  its own Python runtime and every dependency, so there is no separate Python install.
+- The panel does **not** distribute the APK: the phone app is downloaded from Releases only.
 
 ## Known limitations
 
@@ -110,11 +102,11 @@ git config core.hooksPath .githooks  :: optional: run the gate before each commi
 - The first scan of a large library is slow; thumbnails are generated on demand
 - `meta.db` is the single source of truth — back it up before upgrading
 
-## Security
+## Feedback
 
-Please report vulnerabilities privately per [`SECURITY.md`](SECURITY.md) rather than opening a public
-issue. That file also contains the threat model (token gate / LAN exposure / QR pairing / path
-traversal / external downloaders).
+- Bugs and errors: [open an issue](https://github.com/closedtimelikecurve/manga-index/issues/new/choose)
+  and fill in version, environment, symptom and logs (strip tokens and local paths first)
+- Security reports go **private**, see [`SECURITY.md`](SECURITY.md)
 
 ## License
 

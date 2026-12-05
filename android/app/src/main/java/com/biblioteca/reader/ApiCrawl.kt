@@ -1,20 +1,8 @@
 package com.biblioteca.reader
 
 import org.json.JSONObject
-import java.io.File
 
-/* 爬虫与探种族（3.7.43 从 Api.kt 拆出）：任务状态/启停/清单 + 版本信息 + 探活。 */
-
-
-/** 服务端派发的最新 APK（app_releases/ 目录），无包时返回 null */
-internal fun Api.appVersion(): Api.AppVersionInfo? {
-    val o = getJson("/api/app-version")
-    val l = o.optJSONObject("latest") ?: return null
-    return Api.AppVersionInfo(
-        l.optString("versionName"), l.optInt("versionCode"),
-        l.optString("apkUrl"), l.optLong("size")
-    )
-}
+/* 爬虫与探种族（3.7.43 从 Api.kt 拆出）：任务状态/启停/清单 + 面板兼容性 + 探活。 */
 
 
 /** 老面板没有 panelVersion/apiLevel 字段时，退化为"与本 APP 同级"，不误报不兼容 */

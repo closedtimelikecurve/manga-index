@@ -21,8 +21,8 @@ set JAVA_HOME=D:\<文库根>\_app\android\toolchain\jdk17
 D:\<文库根>\_app\android\toolchain\gradle-8.11.1\bin\gradle.bat -p D:\<文库根>\_app\android assembleDebug
 :: 产物 D:\<文库根>\_app\android\app\build\outputs\apk\debug\app-debug.apk
 
-:: 派发更新：改名放入 app_releases（末段数字 = versionCode）
-copy /Y app\build\outputs\apk\debug\app-debug.apk "D:\<文库根>\_app\app_releases\Index-v<版本>-<versionCode>.apk"
+:: 发布：APK 走 GitHub Releases 独立分发，不再放进面板目录
+:: 见仓库 Releases 页 —— 面板 3.9.18 起已下线 /api/app-version 与 app_releases/
 ```
 
 ## 构建 APK

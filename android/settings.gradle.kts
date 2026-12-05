@@ -1,7 +1,7 @@
 pluginManagement {
     repositories {
-        // 只在"缓存里没有该依赖"时才会被访问；构建命令仍然是 --offline（见
-        // docs/engineering-discipline.md），日常出包不产生任何网络请求。
+        // 只在"缓存里没有该依赖"时才会被访问；构建命令仍然是 --offline，
+        // 日常出包不产生任何网络请求。
         // 加它是因为本机基线仓库此刻不可达：plugins.gradle.org 走 Clash 时 TLS 握手
         // 被中断（Remote host terminated the handshake），直连又解析不了 maven central
         // 的域名（2026-11-20 实测），只有镜像站两条路都通。

@@ -62,7 +62,6 @@ import json
 import logging
 import os
 import random
-import re
 import unicodedata
 import secrets
 import shutil
@@ -91,7 +90,7 @@ sys.dont_write_bytecode = True
 #      （新增字段不算）。
 # VERSION 文件与本常量同源（面板版本），启动器标题读它。
 # ---------------------------------------------------------------
-PANEL_VERSION = "3.10.0"
+PANEL_VERSION = "3.10.1"
 APP_VERSION = PANEL_VERSION      # 历史名兼容（曾用于"全系统一个号"，现仅代表面板版本）
 SERVER_API_LEVEL = 1
 MIN_APP_API = 1
@@ -725,13 +724,6 @@ _EXPORT_MIME = {".zip": "application/zip", ".cbz": "application/zip",
 
 
 _INBOX_STATE_FIXED = False
-
-
-# ---------------------------------------------------------------
-# 安卓 APK 自动更新：把新版 APK 放入 _app/app_releases/ 即可派发
-# ---------------------------------------------------------------
-APP_RELEASES_DIR = os.path.join(APP_DIR, "app_releases")
-_APK_VER_RE = re.compile(r"(?i)index[-_]?v?(\d+)\.(\d+)\.(\d+)(?:.*?(\d+))?\.apk$")
 
 
 # ---------------------------------------------------------------

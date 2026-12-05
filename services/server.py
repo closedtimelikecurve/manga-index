@@ -39,7 +39,6 @@ def main():
     app.log.info("面板 %s 启动（waitress=%s）", app.PANEL_VERSION, app._WAITRESS_OK)
     # 启动清理：上次会话可能遗留的分块上传临时目录
     shutil.rmtree(app.UPLOAD_TMP, ignore_errors=True)
-    _prune_apk_releases()
     _register_exit_cleanup()
 
     args = _build_parser().parse_args()
@@ -78,40 +77,6 @@ def _register_exit_cleanup():
         app.log.exception("退出清理注册失败（封面缓存将留到下次启动）")
         return
     atexit.register(_purge_cache)
-
-
-def _prune_apk_releases(keep=1):
-    """`app_releases/` 只保留最新 `keep` 个 APK（按 mtime），启动时兜一道。
-
-    项目纪律是"同刻只留 1 个派发包"，实现方式是 `scripts/dispatch_apk.bat` 里
-    `del *.apk` 再拷新的——**全靠人记得跑脚本**，忘了就攒一堆 18MB 的旧包。
-    用户 2026-10-31 说「给它留个程序保证每次只留一个，人工不觉得麻烦吗」，
-    于是把这条纪律挪进启动流程：程序保证，不依赖记性。
-
-    只删 `.apk`；目录里别的东西不碰。删失败（被占用/只读）就跳过，不影响启动。
-    """
-    import app
-    d = app.APP_RELEASES_DIR
-    items = []
-    try:
-        names = os.listdir(d)
-    except OSError:
-        return
-    for n in names:
-        if not n.lower().endswith(".apk"):
-            continue
-        p = os.path.join(d, n)
-        try:
-            items.append((os.path.getmtime(p), p))
-        except OSError:
-            continue
-    items.sort(key=lambda x: x[0], reverse=True)     # 新 → 旧
-    for _mt, p in items[keep:]:
-        try:
-            os.unlink(p)
-            app.log.info("启动清理：删除旧派发包 %s", os.path.basename(p))
-        except OSError:
-            continue
 
 
 def _build_parser():

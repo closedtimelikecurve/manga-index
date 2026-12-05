@@ -112,10 +112,10 @@ config.json
 mutate.lock
 ilD/
 
-# ===== 安装包构建产物（installer/）=====
-# runtime\ 是 223 MB 的随包解释器（installer/prepare_runtime.py 可一条命令重建），
-# 二进制不该进库；stage\ 是铺好的载荷、out\ 是 ISCC 产物、.cache\ 是下载的
-# wheel 与 embeddable zip —— 都是可重建的中间物。
+# ===== 安装包构建链（installer/）=====
+# 安装包源码（index.iss / build.py / prepare_runtime.py / 语言文件）归公开仓库维护；
+# 私有库不留副本——它只服务使用者，开发者自己不需要。整棵目录挡住防误提交。
+# （公开树的 .gitignore 由 make_public_snapshot 换成只挡中间物的版本。）
 runtime/
 installer/stage/
 installer/out/
