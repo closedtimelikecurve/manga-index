@@ -16,6 +16,7 @@ import logging
 import os
 import sys
 import tempfile
+import threading
 import time
 
 sys.dont_write_bytecode = True
@@ -34,7 +35,7 @@ DEFAULT_LIB_ROOT = os.path.dirname(APP_DIR)
 CONFIG_FILE = os.path.join(APP_DIR, "config.json")   # 网页“设置”写入此文件
 
 # ===== 运行时产物目录（2026-10-18 结构重构 Stage3）=====
-# 程序目录只放代码与用户配置（config.json/panel_config.json/用户清单）；日志、断点
+# 程序目录只放代码与用户配置（config.json/用户清单）；日志、断点
 # 状态、缓存转码一律归入下划线前缀的功能性目录（`_` 前缀 = 功能目录，与 _app/_inbox
 # 同规）。文库扫描会跳过整个 _app（app.IGNORE_DIRS 加入 APP_DIR 基名），故这些目录
 # 不会被当成作品——但目录必须由写入方按需创建（本模块导入无副作用，见文件头）。
@@ -57,7 +58,7 @@ def ensure_dir(path):
 
 
 # ---------------------------------------------------------------
-# 站点无关的爬虫日志 / 控制台工具（3.6.156 从 crawlers/wnacg_base.py 下沉）。
+# 站点无关的爬虫日志 / 控制台工具（从 crawlers/wnacg_base.py 下沉）。
 # 为什么放这里：services 层 6 个文件此前顶层 `from crawlers.wnacg_base import log`，
 # 导致公开发行版（不含 wnacg 站点适配）连 Flask 都起不来。下沉后 services 只依赖
 # common；wnacg_base re-export 这两个名字，crawlers/ 内部与测试零改动。
@@ -94,11 +95,53 @@ def crawl_log(msg):
         logging.getLogger(__name__).debug("crawl_log 写盘失败（不影响爬取）", exc_info=True)
 
 
+# ---------------------------------------------------------------
+# 下载/搜索失败的原因翻译（3.9.4）
+# 前端会把失败说明**原样弹出来**（toast / 任务看板）。urllib 的原始文本对用户没有
+# 任何用处：`URLError <urlopen error [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred
+# in violation of protocol (_ssl.c:1016)>` 既看不出是网络问题，也不知道下一步做什么——
+# 用户只会看到"很长的一串代码"。原始文本继续进日志（排查要看），界面只留一句人话。
+# ---------------------------------------------------------------
+_TLS_BROKEN = "站点连接被中断（TLS 握手失败），稍后重试或换一个站点"
+_NET_ERR_HINTS = (
+    ("unexpected_eof", _TLS_BROKEN),
+    ("eof occurred in violation", _TLS_BROKEN),
+    ("timed out", "站点响应超时，稍后重试或换一个站点"),
+    ("timeout", "站点响应超时，稍后重试或换一个站点"),
+    ("connection reset", "连接被站点重置，稍后重试或换一个站点"),
+    ("connection aborted", "连接被站点中断，稍后重试或换一个站点"),
+    ("connection refused", "站点拒绝连接，稍后重试或换一个站点"),
+    ("getaddrinfo failed", "域名解析失败，检查网络或代理"),
+    ("name or service not known", "域名解析失败，检查网络或代理"),
+    ("certificate_verify_failed", "站点证书校验失败，检查代理设置"),
+    ("proxyerror", "代理不可用，检查代理设置"),
+    ("http error 404", "该站点没有这个作品（404），换一个站点"),
+    ("http error 403", "站点拒绝了访问（403，可能需要登录或代理）"),
+    ("http error 5", "站点服务端出错，稍后重试"),
+)
+
+
+def humanize_net_error(err, limit=44):
+    """下载/搜索异常 → 一句中文说明；原始文本请照旧写日志。
+
+    `limit` 是兜底截断长度：认不出来的错误绝不再整段甩给界面。
+    """
+    raw = " ".join(str(err or "").split())
+    if not raw:
+        return "下载失败"
+    low = raw.lower()
+    for key, human in _NET_ERR_HINTS:
+        if key in low:
+            return human
+    return raw if len(raw) <= limit else raw[:limit] + "…"
+
+
 def utf8_console():
     """把控制台切到 UTF-8；**没有控制台就跳过**（原 wnacg_base.utf8_console）。
 
-    爬虫脚本以前在模块级无条件 `sys.stdout.reconfigure(...)`。面板用 pythonw /
-    Index.exe 启动时 `sys.stdout` 是 None，那一行就抛
+    爬虫脚本以前在模块级无条件 `sys.stdout.reconfigure(...)`。面板被
+    `Index Desktop.exe`（`console=False` 的打包进程，无 stdout）拉起时 `sys.stdout`
+    是 None，那一行就抛
     `AttributeError: 'NoneType' object has no attribute 'reconfigure'` ——
     发生在**导入阶段**，于是面板里"导入即失败"。`print()` 在 sys.stdout 为
     None 时是安全的空操作，所以这里只改编码、不做别的事。
@@ -113,7 +156,7 @@ def utf8_console():
 
 
 def display_name(s):
-    """展示名解码（3.6.139）：Windows 文件名禁 `|`，旧库把它编码成字面 `&#124;` 存盘
+    """展示名解码：Windows 文件名禁 `|`，旧库把它编码成字面 `&#124;` 存盘
     （works.name 现存 6 部；作者/社团/标签名实测无实体）。只用于 JSON 里**纯展示字段**
     （如 /api/pages 的 name）；work/group/key 等标识符字段必须保持原始名，否则查不到库。"""
     return str(s).replace("&#124;", "|")
@@ -123,24 +166,25 @@ def load_config():
     """读 config.json（缺失/损坏时用内置默认），返回内存配置字典。"""
     cfg = {"root": ROOT_DIR or DEFAULT_LIB_ROOT, "port": PORT, "name": LIBRARY_NAME,
            "originals": None, "ignore_files": [], "token": "", "artist_circles": {},
-           # 2026-10-15 需求5：测试启动模式——为 true 时不自动弹出浏览器（其他与本地网页模式一致）
-           "no_browser": False,
+           # 三份词条名单。None = **还没初始化过**，由 app 在启动时把出厂种子写进来
+           # （只写一次）；之后它们就是普通配置：用户增删改、删光都算数，程序不回填。
+           # 必须在这里出现且进 `_apply_lists` 白名单——否则 config.json 里写了也读不回，
+           # 表现就是"黑名单保存成功、重启后全丢"（`_apply_scalars` 注释记过同一个坑）。
+           "term_blacklist": None, "term_whitelist": None, "group_keywords": None,
            # 2026-10-15 手机端占用排查：封面缩略图磁盘缓存上限（默认 200MB，防纯本地 APP 膨胀）
            "thumb_max_bytes": 200 * 1024 * 1024,
-           # 3.6.148：扫码配对的两个配置项。默认 None = 不写盘，行为同"没配"。
+           # 扫码配对的两个配置项。默认 None = 不写盘，行为同"没配"。
            # pair_url 是手写的远程可达地址（内网穿透域名只能这么给），TLS 入口也靠它；
            # pair_ticket_ttl 是票据有效期（秒），非法值由 pair_tickets.clamp_ttl 兜到 120。
            "pair_url": None, "pair_ticket_ttl": None,
-           # 3.6.155：外接下载器工具表 [{name, cmd, timeout}]——{url}/{dest} 占位符
+           # 外部库（另一个磁盘目录，结构与主库一致：社团/作品.zip）。空 = 用默认 D:/index_outer。
+           "extlib_root": None,
+           # 外接下载器工具表 [{name, cmd, timeout}]——{url}/{dest} 占位符
            # 由 crawl_fetch.dl_ext 替换；空表 = 功能未配置（面板给出引导文案）。
            "ext_downloaders": [],
-           # 3.6.161：内测模式——所有封面统一换成占位角色图（截图给别人看时不暴露文库内容）。
-           # 与启动参数 --safe-images 的区别：后者是进程内内存标志、连内页一起盖成灰度图，
-           # 只能启动时定；本项可双端抽屉随时开关、只盖封面、重启后保留。
-           # 3.6.162：改为**各端独占** —— 一个人常常只想在"给别人看的那一端"遮挡，
-           # 原先一个全局布尔会让网页开了手机也跟着变。旧配置写成 true/false 的
-           # 由 `_norm_safe_covers` 按"两端同值"读入，不影响已有用户。
-           "safe_covers": {"web": False, "app": False}}
+           # 扫描后自动归位（已降级为画师的社团目录整体并入真社团）与其单轮上限；
+           # reconcile_idle_minutes = 阅读避让窗口（最近被读过的目录本轮不搬）
+           "auto_reconcile": True, "auto_reconcile_max": 20, "reconcile_idle_minutes": 10}
     try:
         with open(CONFIG_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
@@ -154,45 +198,35 @@ def load_config():
 def _apply_config(cfg, data):
     """把磁盘配置叠加到默认值上（**只覆盖存在且非空的键**，避免抹掉已有配置）。
 
-    3.6.73 结构：标量 / 列表 / 画师映射 / 两个独立开关各自成函数（cc 16→3）。
+    结构：标量 / 列表 / 画师映射 / 两个独立开关各自成函数（cc 16→3）。
     """
     _apply_scalars(cfg, data)
     _apply_lists(cfg, data)
     _apply_ext_downloaders(cfg, data)
     _apply_artist_circles(cfg, data)
     # 测试模式：bool 化（config.json 写成 true/false 或 1/0 皆可）
-    if "no_browser" in data:
-        cfg["no_browser"] = bool(data["no_browser"])
-    # 3.6.161 内测模式：同样 bool 化，手写 "false" 字符串也当假（避免误开）
-    # 3.6.162 起该项是分端字典，归一交给 _norm_safe_covers
-    if "safe_covers" in data:
-        cfg["safe_covers"] = _norm_safe_covers(data["safe_covers"])
     _apply_thumb_max(cfg, data)
+    _apply_reconcile(cfg, data)
 
 
-# 内测模式的两个端。网页（浏览器）与 APP（原生）各自独立开关。
-SAFE_COVERS_SCOPES = ("web", "app")
+def _apply_reconcile(cfg, data):
+    """扫描后自动归位开关与单轮上限。
 
-
-def _norm_safe_covers(v):
-    """把 `safe_covers` 归一成 `{"web": bool, "app": bool}`。
-
-    3.6.162 之前它是单个布尔；读到旧格式（或手写成 `true`/`"false"`）时按"两端同值"
-    处理——用户当时打开的是全局效果，升级后不该突然变成只有网页生效。
+    **必须进白名单**——`_apply_scalars` 那段注释记的正是同一个坑（`pair_url` 写了也当
+    没写）。本项踩过一次：只加了默认值与 config.json，`CFG.get("auto_reconcile")` 仍是
+    默认的 True，用户在配置里写 `false` 完全无效，开关等于不存在。
+    字符串 "false"/"0"/"off" 按假处理（手写 JSON 时常把布尔写成字符串）。
     """
-    if isinstance(v, dict):
-        return {k: _truthy(v.get(k)) for k in SAFE_COVERS_SCOPES}
-    on = _truthy(v)
-    return {k: on for k in SAFE_COVERS_SCOPES}
-
-
-def safe_covers_on(cfg, scope="web"):
-    """某个端的内测模式是否开启。
-
-    内存里可能残留旧格式（配置热更新前读到的布尔），所以这里再归一一次，
-    调用方不必关心存的到底是字典还是布尔。
-    """
-    return _norm_safe_covers((cfg or {}).get("safe_covers")).get(scope, False)
+    if "auto_reconcile" in data:
+        v = data["auto_reconcile"]
+        cfg["auto_reconcile"] = not (
+            v is False or str(v).strip().lower() in ("0", "false", "no", "off"))
+    for k in ("auto_reconcile_max", "reconcile_idle_minutes"):
+        try:
+            if data.get(k) is not None:
+                cfg[k] = max(0, int(data[k]))
+        except (TypeError, ValueError):
+            pass
 
 
 def _truthy(v):
@@ -209,23 +243,27 @@ def _apply_scalars(cfg, data):
 
     **白名单漏项 = 配置静默失效**：`routes/pair.py` 早就在读 `pair_url` 与
     `pair_ticket_ttl`，但两者一直不在这个白名单里，于是"config.json 里写了也当没写"
-    （3.6.129 引入 pair_url 起就存在，3.6.148 排查 HTTPS 时才暴露）。新增配置项时
+    （引入 pair_url 起就存在，排查 HTTPS 时才暴露）。新增配置项时
     务必同步这里，否则读的一方永远拿到 None。
     """
-    for k in ("root", "port", "name", "token", "pair_url", "pair_ticket_ttl"):
+    for k in ("root", "port", "name", "token", "pair_url", "pair_ticket_ttl", "extlib_root"):
         if k in data and data[k] not in (None, ""):
             cfg[k] = data[k]
 
 
 def _apply_lists(cfg, data):
-    """originals / ignore_files 读回内存：保证 save_config(CFG) 不会抹掉已有配置。"""
-    for k in ("originals", "ignore_files"):
+    """originals / ignore_files / 三份词条名单读回内存：保证 save_config(CFG) 不会抹掉已有配置。
+
+    词条名单（3.9.30 起）是**用户可编辑数据**，空列表必须照样读回——那是"用户把它们
+    全删了"的合法状态，不是"没配"。所以 `isinstance(list)` 就收，不做非空判断。"""
+    for k in ("originals", "ignore_files", "term_blacklist", "term_whitelist",
+              "group_keywords"):
         if isinstance(data.get(k), list):
             cfg[k] = [str(x) for x in data[k] if str(x).strip()]
 
 
 def _apply_ext_downloaders(cfg, data):
-    """3.6.155：外接下载器工具表读回内存（dict 列表，name/cmd 必有，timeout 可选）。
+    """外接下载器工具表读回内存（dict 列表，name/cmd 必有，timeout 可选）。
 
     校验从宽：坏项丢弃但保留好项——用户手写 JSON 打错一个逗号不至于整表消失。
     """
@@ -352,36 +390,59 @@ def existing_archive_dir(term, root=None):
     return clean or "未分类"
 
 
-def merge_pip_common():
-    """jm 系脚本（crawl_jm_ids / crawl_jm_direct）import jmcomic 前必须调用。
-    jmcomic 自带顶层工具包 `common`（time_stamp/field_cache/ProxyBuilder…），
-    会被本文件（项目同名模块，脚本目录恒在 sys.path[0]）遮蔽——这里从
-    site-packages 加载 pip 版，把公开 API 合并进本模块，两包共用一个模块名。
-    本文件自己的公开名不被覆盖；jmcomic 的公开名仅在本文件没有同名时并入。"""
-    import importlib.util
-    src_spec = None
+_MERGE_LOCK = threading.Lock()
+# 已合并成功过的 pip common 路径。**按路径记、不是"合并过一次就永远算数"**：
+# sys.path 是可以变的（脚本自己插目录、测试用 tmp 假包），拿一个布尔量当缓存
+# 会让"换了来源却还在返回上一次的结论"——2026-11-15 全量测试红了三条就是这么来的。
+_MERGED = set()
+
+
+def _pip_common_file():
+    """site-packages 下那个同名 `common`（找不到回 None）。只认 site-packages。"""
     for sp in list(sys.path):
         if not sp or 'site-packages' not in sp.replace(os.sep, '/').lower():
             continue
         for cand in (os.path.join(sp, 'common', '__init__.py'),
                      os.path.join(sp, 'common.py')):
             if os.path.isfile(cand):
-                src_spec = importlib.util.spec_from_file_location('common', cand)
-                break
-        if src_spec is not None:
-            break
-    if src_spec is None:
+                return cand
+    return None
+
+
+def merge_pip_common():
+    """jm 系脚本（crawl_jm_ids / crawl_jm_direct）import jmcomic 前必须调用。
+    jmcomic 自带顶层工具包 `common`（time_stamp/field_cache/ProxyBuilder…），
+    会被本文件（项目同名模块，脚本目录恒在 sys.path[0]）遮蔽——这里从
+    site-packages 加载 pip 版，把公开 API 合并进本模块，两包共用一个模块名。
+    本文件自己的公开名不被覆盖；jmcomic 的公开名仅在本文件没有同名时并入。
+
+    3.9.16：**幂等 + 加锁**。合并期间 `sys.modules['common']` 会临时指向 pip 版
+    （pip 包内部是 `from .util import *` 这类相对导入，必须让根名解析到自己）；
+    若此时别的线程正好执行 `from common import crawl_log`，就会拿到 pip 版并抛
+    ImportError——多站并行搜索时实测 E站/N站/wnacg 全挂。合并成功一次后直接返回，
+    调用方（`_search_all`）在开线程**之前**先热身，窗口内就没有并发 import 了。
+    """
+    import importlib.util
+    src = _pip_common_file()
+    if src is None:
         return False
-    pip_mod = importlib.util.module_from_spec(src_spec)
-    saved = sys.modules.get('common')
-    sys.modules['common'] = pip_mod        # pip common 内部的绝对自导入需解析到自己
-    try:
-        src_spec.loader.exec_module(pip_mod)
-    except Exception:
-        return False
-    finally:
-        sys.modules['common'] = saved
-    for name in dir(pip_mod):
-        if not name.startswith('_') and name not in globals():
-            globals()[name] = getattr(pip_mod, name)
-    return True
+    if src in _MERGED:                      # 同一个来源已合并过：直返，别再抢锁
+        return True
+    with _MERGE_LOCK:
+        if src in _MERGED:
+            return True
+        src_spec = importlib.util.spec_from_file_location('common', src)
+        pip_mod = importlib.util.module_from_spec(src_spec)
+        saved = sys.modules.get('common')
+        sys.modules['common'] = pip_mod        # pip common 内部的绝对自导入需解析到自己
+        try:
+            src_spec.loader.exec_module(pip_mod)
+        except Exception:
+            return False
+        finally:
+            sys.modules['common'] = saved
+        for name in dir(pip_mod):
+            if not name.startswith('_') and name not in globals():
+                globals()[name] = getattr(pip_mod, name)
+        _MERGED.add(src)
+        return True

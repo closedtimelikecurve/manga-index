@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""分区爬取的「疑似重复」预判（3.7.61；3.7.62 收窄到分区）。
+"""分区爬取的「疑似重复」预判（收窄到分区）。
 
 用户规则：
   * **只跟当前分区内的作品比**（画师分区比该作者、社团分区比该社团、同人分区比该同人），
@@ -9,7 +9,8 @@
   * 页数相近（汉化组会塞自己的图，允许 ±28% 或 ±3 页）；
   * 标记方式与收件箱一致（结果里带 dup 字段，前端画「⚠ 疑似重复」）。
 
-不碰真实文库：`crawl_dup.h` 换成假的 `get_library()`。
+不碰真实文库：直接给 `app.get_library` 打桩返回假库（前是替换 `crawl_dup.h`
+整个模块——那种"换掉取值通道"的打桩随 Stage B 一起退休了）。
 """
 import os
 import sys
@@ -33,13 +34,8 @@ def _with_lib(monkeypatch, works):
     for g, w in works:
         groups.setdefault(g, []).append(w)
     lib = {"groups": [{"name": g, "works": ws} for g, ws in groups.items()]}
-
-    class _H:
-        @staticmethod
-        def get_library():
-            return lib
-
-    monkeypatch.setattr(crawl_dup, "h", lambda: _H)
+    import app
+    monkeypatch.setattr(app, "get_library", lambda: lib)
     crawl_dup.invalidate()
 
 
@@ -52,7 +48,7 @@ def test_bare_name_ignores_brackets_and_noise():
 
 
 def test_only_compares_inside_partition(monkeypatch):
-    """3.7.62 核心：同一部作品在**别的**分区里不算重复，只认当前分区。"""
+    """核心：同一部作品在**别的**分区里不算重复，只认当前分区。"""
     _with_lib(monkeypatch, [
         ("社团A", _work("社团A", "[社团A] 作品名", 40, personals=["画师甲"], originals=["同人X"])),
         ("社团B", _work("社团B", "[社团B] 作品名", 40, personals=["画师乙"], originals=["同人Y"])),
@@ -118,14 +114,13 @@ def test_partition_index_is_cached(monkeypatch):
     """一次搜索要判上百条：分区索引必须缓存，不能每条都遍历。"""
     calls = {"n": 0}
 
-    class _H:
-        @staticmethod
-        def get_library():
-            calls["n"] += 1
-            return {"groups": [{"name": "社团A",
-                                "works": [_work("社团A", "[社团A] 作品名", 40)]}]}
+    def _counted_get_library():
+        calls["n"] += 1
+        return {"groups": [{"name": "社团A",
+                            "works": [_work("社团A", "[社团A] 作品名", 40)]}]}
 
-    monkeypatch.setattr(crawl_dup, "h", lambda: _H)
+    import app
+    monkeypatch.setattr(app, "get_library", _counted_get_library)
     crawl_dup.invalidate()
     for _ in range(5):
         crawl_dup.find("作品名", 40, "circle", "社团A")

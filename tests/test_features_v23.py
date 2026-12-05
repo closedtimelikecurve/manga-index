@@ -59,7 +59,7 @@ def test_dissolve_circle_moves_to_uncat(lib_env):
     j = r.get_json()
     assert j["ok"] is True and j["moved"] == 1
     assert not lib_env["src_zip"].exists()               # 原位置已空
-    uncat = Path(app._inbox_dir())          # 3.6.3 解散目标 = 程序目录内的 _inbox
+    uncat = Path(app._inbox_dir())          # 解散目标 = 程序目录内的 _inbox
     assert (uncat / "[社团V] 作品V.zip").exists()         # 移入收件箱且文件名不变
 
 
@@ -105,6 +105,19 @@ def test_dissolve_keeps_dir_when_work_stuck(lib_env, monkeypatch):
     assert j["ok"] is True and j["dir_cleared"] is True
     assert not lib_env["circ"].exists()
     assert (Path(app._inbox_dir()) / "[社团V] 作品B.zip").exists()
+
+
+def test_dissolve_counts_vanished_work_as_gone(lib_env):
+    """缓存滞后：扫描之后文件已被搬走（_lib_touch 只标脏、后台重扫还没跟上），
+    再解散时该部算「早已不在」而不是「移动失败」——否则空壳社团目录永远清不掉。"""
+    app.get_library(force=True)
+    os.remove(str(lib_env["src_zip"]))          # 模拟上一轮已搬走，索引仍是旧的
+    c = app.app.test_client()
+    j = c.post("/api/dissolve-circle", json={"group": "社团V"}).get_json()
+    assert j["ok"] is True and j["dir_cleared"] is True
+    assert j["gone"] == 1 and j["moved"] == 0 and j["failed"] == []
+    assert "已不在" in j["message"]
+    assert not lib_env["circ"].exists()
 
 
 def test_dissolve_virtual_circle_has_no_dir(lib_env):

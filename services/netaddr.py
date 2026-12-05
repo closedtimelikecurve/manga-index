@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""services/netaddr.py —— 真实客户端地址判定（3.6.148，安全关键）。
+"""services/netaddr.py —— 真实客户端地址判定（安全关键）。
 
 ## 为什么需要这个模块
 

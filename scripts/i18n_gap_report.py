@@ -33,7 +33,7 @@ KT_DIR = os.path.join(ROOT, "android", "app", "src", "main", "java", "com", "bib
 CJK = re.compile(r"[\u4e00-\u9fff]")
 # 「是不是界面文案」的判据：含汉字**或**带 %1..%9 占位符。
 # 只认汉字会让 `（%1）` 这类"纯标点 + 占位符"的 key 在报表与覆盖守卫里**隐身**
-# （3.6.135 接线时发现：它明明写进了语言包，工具却看不见它，缺译也不会红）。
+# （接线时发现：它明明写进了语言包，工具却看不见它，缺译也不会红）。
 KEY_TEXT = re.compile(r"[\u4e00-\u9fff]|%[1-9]")
 SKIP_JS = {"i18n_langs.js"}
 
@@ -88,7 +88,7 @@ def _string_end(src, pos):
     不能再用 `pos + len(值) + 2` —— `len()` 算的是反转义后的长度，
     而 key 里一旦有 `
 ` 这类转义，原始跨度就比它长，偏移会落进字符串中间，
-    于是"key 后面不是冒号"→ 整条被当成缺译（3.6.132 的误报就是这个）。
+    于是"key 后面不是冒号"→ 整条被当成缺译（的误报就是这个）。
     """
     q = src[pos]
     j = pos + 1
@@ -217,7 +217,7 @@ def kt_pack_keys(path):
 def web_packs():
     """{语言: key 集合}；zh-CN 是基准语言（key 本身），不需要包。
 
-    3.6.135 起每个语言包分 2 片（`i18n_lang_<x>.js` + `i18n_lang_<x>_2.js`），
+    每个语言包分 2 片（`i18n_lang_<x>.js` + `i18n_lang_<x>_2.js`），
     文件名里的 `_2` 是分片号，不是语言码的一部分——同一语言的各片合并成一份 key 集合。
     """
     packs = {}
@@ -291,7 +291,7 @@ def web_hardcoded():
         if not fn.endswith(".js") or fn.startswith("i18n_lang_") or fn in SKIP_JS:
             continue
         src = open(os.path.join(JS_DIR, fn), encoding="utf-8").read()
-        # tf()/tf 也是翻译入口（3.6.132 起错误提示走占位模板），其首个参数同样是 key
+        # tf()/tf 也是翻译入口（错误提示走占位模板），其首个参数同样是 key
         wrapped = call_args(strip_comments(src), ["t", "tf", "esc"])
         lits = {k: v for k, v in code_literals(src).items() if k not in wrapped}
         if lits:

@@ -39,7 +39,14 @@ internal fun Api.sortCircles(list: List<Api.Group>, mode: String, asc: Boolean):
         // 旧代码写成 `if (asc) r = -r`，等于默认升序、切换后降序——与排序条文案整好相反
         // （用户报障：「逆序键的文本和实际排序全部搞反了」）。
         if (!asc) r = -r
-        if (r != 0) r else a.name.compareTo(b.name)
+        // 3.8.1：名称补位改用服务端 sortName（码位口径，与网页/服务端一致）。
+        // 旧代码 `a.name.compareTo(b.name)` 是 UTF-16 码位、网页却是拼音 localeCompare，
+        // 同一批并列时间戳的社团在两端顺序不同——用户报的"排序总是出错"就在这里。
+        // 3.8.2：补位是 **(sortName, 原名)** 两段——归一后同名的两项（`ＡＢＣ` / `abc`）
+        // 光比 sortName 分不出先后，得再比原名；服务端同样按这两段建初始序，
+        // 判据是 tests/fixtures/sort_vectors.json。
+        if (r != 0) r else a.nameSortKey.compareTo(b.nameSortKey)
+            .let { if (it != 0) it else a.name.compareTo(b.name) }
     }
     return list.sortedWith(cmp)
 }
@@ -60,7 +67,9 @@ internal fun Api.parseWork(o: JSONObject): Api.Work = Api.Work(
     } ?: emptyList(),
     o.optDouble("mtime", 0.0),         // 3.7.40：旧排序键，3.7.69 起仅作 addedAt 兜底
     o.optDouble("added_at", 0.0),      // 3.7.69：首次入库时间，分区内"新→旧"排序键
-    o.optLong("size", 0L)              // 3.6.151：文件大小，按大小排序查重用
+    o.optLong("size", 0L),             // 3.6.151：文件大小，按大小排序查重用
+    o.optString("sortName"),           // 3.8.1：名称排序键（网页与 APP 统一口径）
+    o.optBoolean("wm")                 // 3.9.6：内页带站点水印
 )
 
 
@@ -75,7 +84,8 @@ private fun Api.parseGroups(arr: org.json.JSONArray?): List<Api.Group> {
             g.optDouble("createdAt", 0.0),
             g.optDouble("updatedAt", g.optLong("coverMtime").toDouble()),
             g.optLong("totalBytes", 0L),    // 3.6.151：社团占用空间（社团排序已不用，留作兼容）
-            g.optString("coverGroup").ifEmpty { g.getString("name") }   // 3.6.166：封面作品所在社团
+            g.optString("coverGroup").ifEmpty { g.getString("name") },  // 3.6.166：封面作品所在社团
+            g.optString("sortName")     // 3.8.1：名称排序键（网页与 APP 统一口径）
         )
         // 社团封面图的缓存键：登记在 (**封面作品所在社团**, 封面作品) 上——
         // 与 coverUrl 的入参一致，否则跨社团封面查不到版本号，换封面后缓存不失效。
@@ -210,10 +220,6 @@ internal fun Api.dissolveCircle(group: String): String =
         JSONObject().put("group", group)).optString("message", AppI18n.s("已解散"))
 
 
-internal fun Api.deleteCover(group: String, work: String): String =
-    postJson("/api/delete-cover",
-        JSONObject().put("group", group).put("work", work)).optString("message", AppI18n.s("已删除首页图片"))
-
 
 // 设为区域封面：所在位置决定归属（社团页 → scope=circle；画师页 → scope=artist）。
 // group 用作品在该视图下的归属社团，find_work 均可命中（含交叉引用）。
@@ -226,3 +232,10 @@ internal fun Api.setCover(scope: String, name: String, group: String, work: Stri
 internal fun Api.clearCover(scope: String, name: String): String =
     postJson("/api/clear-cover",
         JSONObject().put("scope", scope).put("name", name)).optString("message", AppI18n.s("已清除封面覆盖"))
+
+
+/** 批量物理删页（3.9.14，不可恢复）：平铺选页里勾中的页号一次提交。返回结果文案。 */
+internal fun Api.deletePages(group: String, work: String, pages: List<Int>): String =
+    postJson("/api/delete-pages",
+        JSONObject().put("group", group).put("work", work)
+            .put("pages", org.json.JSONArray(pages))).optString("message", AppI18n.s("已删除"))

@@ -40,7 +40,7 @@ def _make_zip(path, tag=b"A", pages=3):
 def lib_env(tmp_path, monkeypatch):
     root = tmp_path / "lib"
     root.mkdir()
-    os.makedirs(app._inbox_dir(), exist_ok=True)   # 3.6.3 收件箱在程序目录内
+    os.makedirs(app._inbox_dir(), exist_ok=True)   # 收件箱在程序目录内
     monkeypatch.setattr(app, "INDEX_FILE", str(tmp_path / "library_index.json"))
     monkeypatch.setitem(app.CFG, "root", str(root))
     monkeypatch.setitem(app.CFG, "token", "")
@@ -55,7 +55,7 @@ def lib_env(tmp_path, monkeypatch):
     app.state.index_keys.clear()
 
 
-def _drop_inbox(_root, fname, tag=b"A"):   # 3.6.3 收件箱目录 = app._inbox_dir()（不再在文库根）
+def _drop_inbox(_root, fname, tag=b"A"):   # 收件箱目录 = app._inbox_dir()（不再在文库根）
     p = os.path.join(app._inbox_dir(), fname)
     _make_zip(p, tag=tag)
     return p
@@ -111,21 +111,26 @@ def test_inbox_item_readable_before_confirm(lib_env):
     assert all(g["name"] != "收件箱" for g in lib["groups"])
 
 
-def test_inbox_supplement_info_prefills_and_archives(lib_env):
-    """3.6.8 收件箱作品增补信息：parse-info 预填（kind 缺失曾致 500）+ 保存后归档入库。"""
+def _drop_inbox_zip(pages=3, tag=b"A"):
+    """收件箱里放一部可解析的 zip 作品（增补信息测试共用前置）。"""
     from PIL import Image
     buf = io.BytesIO()
     Image.new("RGB", (64, 64), (10, 20, 30)).save(buf, "JPEG", quality=85)
     jpg = buf.getvalue()
     p = os.path.join(app._inbox_dir(), "[社团A (画师乙)] 收件作品 (C102).zip")
     with zipfile.ZipFile(str(p), "w") as z:
-        for i in range(1, 4):
+        for i in range(1, pages + 1):
             z.writestr("%03d.jpg" % i, jpg)
+    return p
+
+
+def test_inbox_parse_info_prefills(lib_env):
+    """收件箱作品 parse-info 预填各词条（kind 缺失曾致 500）。"""
+    _drop_inbox_zip()
     client = app.app.test_client()
     it = client.get("/api/inbox/list").get_json()["items"][0]
-    gid = str(it["id"])
-    # parse-info：预填各词条（修复前 _split_work_name 读 w["kind"] 直接 KeyError 500）
-    r = client.get("/api/parse-info?group=" + quote(app.INBOX_GROUP) + "&work=" + gid)
+    r = client.get("/api/parse-info?group=" + quote(app.INBOX_GROUP)
+                   + "&work=" + str(it["id"]))
     assert r.status_code == 200, r.data
     d = r.get_json()
     assert d["file"] == "[社团A (画师乙)] 收件作品 (C102).zip"
@@ -133,15 +138,36 @@ def test_inbox_supplement_info_prefills_and_archives(lib_env):
     assert d["title"] == "收件作品" and d["event"] == "C102"
     # 整标题模式预填（base 不含扩展名）
     assert d["base"] == "[社团A (画师乙)] 收件作品 (C102)"
-    # supplement-info：改标题后保存 → 规范化命名并搬出收件箱落到社团目录
+
+
+def test_inbox_supplement_keeps_in_inbox_then_confirm_archives(lib_env):
+    """2026-11-07 补信息与归档分离：保存只规范化改名、**留在收件箱**（不搬进社团目录）；
+    下一轮 inbox/list 按新名重出提案，归档由「确认入库」完成。"""
+    _drop_inbox_zip()
+    client = app.app.test_client()
+    it = client.get("/api/inbox/list").get_json()["items"][0]
+    gid = str(it["id"])
+    # supplement-info：改标题保存 → 只规范化改名，**不归档**（仍在收件箱）
     r2 = client.post("/api/supplement-info", json={
         "group": app.INBOX_GROUP, "work": gid,
         "fields": {"circle": "社团A", "personal": "画师乙", "title": "补全后的名字"}})
     assert r2.status_code == 200, r2.data
     assert r2.get_json()["ok"], r2.get_json()
+    assert "仍在收件箱" in r2.get_json()["message"], r2.get_json()
+    assert list((lib_env / "社团A").glob("*.zip")) == []          # 没有搬进社团目录
+    renamed = next(Path(app._inbox_dir()).glob("*补全后的名字.zip"), None)
+    assert renamed is not None                                    # 规范名落在收件箱内
+    # 下一轮列表：按新名重出提案，旧行被清除（列表只剩 1 项 = 旧文件已不在收件箱）
+    j2 = client.get("/api/inbox/list").get_json()
+    assert len(j2["items"]) == 1 and j2["items"][0]["name"] == renamed.name
+    prop = j2["items"][0]["proposal"]
+    assert prop["circle"] == "社团A" and prop["confidence"] == "high", prop
+    # 「确认入库」归档 → 搬出收件箱落到社团目录
+    r3 = client.post("/api/inbox/confirm", json={"id": j2["items"][0]["id"]})
+    assert r3.status_code == 200 and r3.get_json()["ok"], r3.get_json()
     moved = list((lib_env / "社团A").glob("*.zip"))
     assert len(moved) == 1 and "补全后的名字" in moved[0].name
-    assert not (Path(app._inbox_dir()) / "[社团A (画师乙)] 收件作品 (C102).zip").exists()
+    assert not renamed.exists()
 
 
 def test_inbox_dedup_renamed_duplicate(lib_env):
@@ -264,7 +290,15 @@ def test_inbox_confirm_all_archives_everything_clean(lib_env):
     assert j["pending"] == 0
 
 
-def test_import_pipeline_sha1_dedup(lib_env):
+def test_import_goes_to_inbox_instead_of_archive(lib_env):
+    """手动导入一律先落收件箱，不直接入库。
+
+    从前上传即归档：`[社团A] 首次导入.zip` 直接落进 `社团A/`。用户 2026-10-31 的要求
+    ——"下错了作品那就太麻烦了"——同样适用于手动导入，所以统一先进收件箱。
+
+    收件箱阶段**不做内容去重**：同内容重名文件按 `unique_path` 让位，一份都不删。
+    status 仍以「已导入」开头——前端 `import.js` 的渲染与"导入并删源"按这个字面量判断。
+    """
     os.makedirs(app._inbox_dir(), exist_ok=True)
     client = app.app.test_client()
     data = b"PK\x03\x04" + JPG * 200
@@ -273,22 +307,26 @@ def test_import_pipeline_sha1_dedup(lib_env):
         r1 = app._import_process(entries).get_json()
     assert r1["imported"] == 1
     assert "rel" in r1["results"][0]          # 3.5.5：结果带相对路径，供前端删源时精确匹配句柄
-    # 同内容不同名再导入 → 重复跳过，绝不产生 (2) 副本
+    assert r1["results"][0]["status"].startswith("已导入")
+    inbox = os.listdir(app._inbox_dir())
+    assert any("首次导入" in n for n in inbox), inbox
+    assert not list((lib_env / "社团A").glob("*.zip")), "导入不该直接进入社团目录"
+
+    # 同内容不同名再导入 → 一样进收件箱（去重留到确认入库那一步）
     entries2 = [(FileStorage(io.BytesIO(data), filename="[社团A] 改名重复导入.zip"), "", None)]
     with app.app.app_context():
         r2 = app._import_process(entries2).get_json()
-    assert r2["imported"] == 0
-    assert r2["results"][0]["status"] == "重复内容"
-    assert "rel" in r2["results"][0]
-    files = list((lib_env / "社团A").glob("*.zip"))
-    assert len(files) == 1 and "(2)" not in files[0].name
+    assert r2["imported"] == 1
+    assert r2["results"][0]["status"].startswith("已导入")
+    inbox2 = os.listdir(app._inbox_dir())
+    assert sum(1 for n in inbox2 if "重复导入" in n) == 1, inbox2
 
 
-def test_import_log_warns_about_shelve_replace(lib_env):
-    """3.7.39：同名不同内容的导入（替换洗版）必须在导入日志里明确提醒。
+def test_import_no_longer_shelves_in_place(lib_env):
+    """同名不同内容不再在导入阶段洗版：两份都进收件箱，由人确认后再决定。
 
-    用户报障的延伸：洗版不会让社团在「最近入库」里上浮（作品数量没变），
-    但日志此前只写"已导入"——用户根本不知道自己刚做的是洗版。
+    从前这条会另存 `(2)` 并把原文件当洗版替换，日志里还要专门提醒。现在导入只负责
+    "收下"，冲突判定全部后移到收件箱确认入库那一步，导入结果里不该再出现"替换洗版"。
     """
     os.makedirs(app._inbox_dir(), exist_ok=True)
     name = "[社团A] 洗版本.zip"
@@ -296,15 +334,43 @@ def test_import_log_warns_about_shelve_replace(lib_env):
     with app.app.app_context():
         r1 = app._import_process(e1).get_json()
     assert r1["imported"] == 1
-    assert "替换洗版" not in r1["results"][0]["status"], r1     # 首次导入不该误报
+    assert "替换洗版" not in r1["results"][0]["status"], r1
 
-    # 同名、内容不同 → 洗版：另存 (2)、原文件不动、日志明说
     e2 = [(FileStorage(io.BytesIO(b"PK\x03\x04" + JPG * 20), filename=name), "", None)]
     with app.app.app_context():
         r2 = app._import_process(e2).get_json()
     assert r2["imported"] == 1
     row = r2["results"][0]
-    assert "替换洗版" in row["status"], row
-    assert "不会让社团" in row["message"] and "(2)" in row["message"], row
-    names = sorted(p.name for p in (lib_env / "社团A").glob("*.zip"))
-    assert any("(2)" in n for n in names), names
+    assert "替换洗版" not in row["status"], row
+    names = sorted(n for n in os.listdir(app._inbox_dir()) if "洗版本" in n)
+    assert len(names) == 2 and any("(2)" in n for n in names), names
+
+
+# ---------------- 3.7.124：收件箱里的目录一律转成压缩包 ----------------
+
+def test_inbox_directory_is_zipped_on_sync(lib_env):
+    """收件箱里的目录在同步时打包成 zip、并删掉原目录（文库只收压缩包）。"""
+    name = "[社团A (画师乙)] 文件夹作品"
+    d = Path(app._inbox_dir()) / name
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "001.jpg").write_bytes(JPG)
+    (d / "002.jpg").write_bytes(JPG)
+
+    j = app.app.test_client().get("/api/inbox/list").get_json()
+
+    assert j["ok"] and j["pending"] == 1, j
+    it = j["items"][0]
+    assert it["name"].endswith(".zip") and it["proposal"]["kind"] == "archive", it
+    assert not d.exists(), "打包成功后原目录必须删除"
+    assert (Path(app._inbox_dir()) / (name + ".zip")).exists()
+
+
+def test_inbox_empty_directory_is_not_packaged(lib_env):
+    """空目录不产出 0 条目的空包（留给空目录清理，别往收件箱塞垃圾）。"""
+    d = Path(app._inbox_dir()) / "空目录"
+    d.mkdir(parents=True, exist_ok=True)
+
+    app.app.test_client().get("/api/inbox/list")
+
+    assert d.exists(), "空目录不该被打包删除"
+    assert not (Path(app._inbox_dir()) / "空目录.zip").exists()

@@ -43,7 +43,7 @@ def test_clean_empty_dirs_removes_empty_chains(lib_env):
     keep = root / "社团B"
     keep.mkdir()
     (keep / "[社团B] 作品.zip").write_bytes(JPG)                      # 有作品，必须保留
-    inbox = app._inbox_dir()                                          # 3.6.3：收件箱在程序目录内
+    inbox = app._inbox_dir()                                          # 收件箱在程序目录内
     os.makedirs(inbox, exist_ok=True)
     removed = app._clean_empty_dirs()
     assert len(removed) == 4                                          # 空链3 + 空社团

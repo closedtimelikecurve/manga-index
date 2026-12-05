@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
@@ -127,10 +128,16 @@ private fun SearchWorkCard(h: Api.WorkHit, onOpenReader: (String, String) -> Uni
         Column(Modifier.padding(8.dp)) {
             Text(h.work.name.dispWorkName(), color = Color(0xFFF2EEFA), fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             // 3.6.14：所属社团由纯文字改为社团标签（点击进社团）
-            Text("🏢 ${h.group}", color = Color(0xFF9A8FB8), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            // 3.7.137 统一规格：chip 色 ACCENT2 + 补末行（左页数/右爱心），与原作分区作品卡同款
+            Text("🏢 ${h.group}", color = ACCENT2, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(top = 2.dp).clip(RoundedCornerShape(999.dp)).background(Color(0x1AFFFFFF))
                     .tagClickable(h.group) { pendingSearchRestore = true; searchOpen = false; onOpen(h.group) }
-                    .padding(horizontal = 8.dp, vertical = 3.dp))
+                    .padding(horizontal = 8.dp, vertical = 2.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(AppI18n.sf("%1 页", h.work.pages), color = Color(0xFF9A8FB8), fontSize = 10.sp,
+                    modifier = Modifier.weight(1f))
+                FavHeart("work", "${h.group}/${h.work.name}", LocalContext.current)
+            }
         }
     }
 }

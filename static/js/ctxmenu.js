@@ -42,6 +42,7 @@ const ICON_IMG_OFF = '<!-- @license lucide-static v0.462.0 - ISC --> <svg class=
 const ICON_FOLDER = '<!-- @license lucide-static v0.462.0 - ISC --> <svg class="lucide lucide-folder" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" > <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" /> </svg>';
 const ICON_TRASH = '<!-- @license lucide-static v0.462.0 - ISC --> <svg class="lucide lucide-trash-2" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" > <path d="M3 6h18" /> <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" /> <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" /> <line x1="10" x2="10" y1="11" y2="17" /> <line x1="14" x2="14" y1="11" y2="17" /> </svg>';
 const ICON_DISBAND = '<!-- @license lucide-static v0.462.0 - ISC --> <svg class="lucide lucide-scatter-chart" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" > <circle cx="4" cy="4" r="2" /> <circle cx="18" cy="6" r="2" /> <circle cx="8" cy="20" r="2" /> <path d="m7.5 5.5 8.5-1" /> <path d="m17 8-7.5 10.5" /> </svg>';
+const ICON_SYNC = '<!-- @license lucide-static v0.462.0 - ISC --> <svg class="lucide lucide-refresh-cw" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" > <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" /> <path d="M21 3v5h-5" /> <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" /> <path d="M8 16H3v5" /> </svg>';
 const ICON_OPEN = '<!-- @license lucide-static v0.462.0 - ISC --> <svg class="lucide lucide-building-2" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" > <path d="M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18Z" /> <path d="M6 12H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2" /> <path d="M18 9h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2" /> <path d="M10 6h4" /> <path d="M10 10h4" /> <path d="M10 14h4" /> <path d="M10 18h4" /> </svg>';
 
 async function apiDeleteWork(group, work) {
@@ -286,6 +287,37 @@ document.addEventListener('contextmenu', e => {
     ], z, t('同人分区'));
     return;
   }
+  // 外部库作品卡（3.7.0）：长按 / 右键 → 阅读 / 导入主库 / 删除。
+  // 必须排在这里而不是 extlib.js 自己的 #grid 监听里：本函数末尾无条件 `ctxMenu.hide()`，
+  // 冒泡顺序上后执行，会把别处刚弹出的菜单立刻收掉（实测过）。
+  const exCard = e.target.closest('[data-extlib-work]');
+  if (exCard && state.view === 'extlib' && state.extlibGroup) {
+    e.preventDefault();
+    const eg = state.extlibGroup, ew = exCard.dataset.extlibWork;
+    ctxMenu.show(e.clientX, e.clientY, [
+      { a: 'read', label: t('阅读'), icon: ICON_READ, run: () => openReader(eg, ew, { ext: true }) },
+      // 3.9.1：换源替换 —— 进搜索下载器，词条自动填日文裸标题，源由用户自己挑
+      { a: 'refetch', label: t('重新获取'), icon: ICON_SYNC, run: () => refetchWork(eg, ew) },
+      { a: 'norm', label: t('规范化命名'), icon: ICON_INFO, run: () => extlibNormalize(eg, ew) },
+      { a: 'imp', label: t('导入主库'), icon: ICON_INFO, run: () => importWork(eg, ew) },
+      { a: 'del', label: t('删除'), danger: true, icon: ICON_TRASH, run: () => extlibDeleteWork(eg, ew) },
+    ], ew, eg);
+    return;
+  }
+  // 外部库社团卡：整个社团导入 / 删除（3.8.4）。
+  // 必须排在下面 `.circle-card` 的通用社团分支之前 —— 外部库社团卡也是 .circle-card，
+  // 但带的是 data-extlib-group（主库社团带 data-group），落到后面会弹「重命名/解散」。
+  const exCircle = e.target.closest('[data-extlib-group]');
+  if (exCircle && state.view === 'extlib') {
+    e.preventDefault();
+    const eg = exCircle.dataset.extlibGroup;
+    ctxMenu.show(e.clientX, e.clientY, [
+      { a: 'imp', label: t('导入全部'), icon: ICON_INFO, run: () => importGroup(eg) },
+      { a: 'normg', label: t('规范化整社团'), icon: ICON_INFO, run: () => extlibNormalize(eg, '') },
+      { a: 'del', label: t('删除社团'), danger: true, icon: ICON_TRASH, run: () => extlibDeleteGroup(eg) },
+    ], eg, t('社团'));
+    return;
+  }
   // 作品卡片 / 推荐卡：操作菜单只在封面区唤出（长按封面），
   // 文字区长按 = 系统选择菜单（全域复制已移除），不弹我们的操作栏。
   const card = e.target.closest('.card, .rec-card');
@@ -311,7 +343,11 @@ document.addEventListener('contextmenu', e => {
         run: () => apiSetCover('original', state.tagName, group, work) });
     }
     items.push(
-      { a: 'delcover', label: t('删除首页图片（压缩包内移除封面页）'), danger: true, icon: ICON_IMG_OFF, run: () => apiDeleteCover(group, work) },
+      // 3.9.31：换源也进主库——与外部库作品同一套流程（搜索下载器里挑源 → 下载 → 校验 → 替换），
+      // 区别只在收尾：主库换完要刷新索引（见 services/refsettle.py 的 scope 分支）。
+      { a: 'refetch', label: t('重新获取'), icon: ICON_SYNC, run: () => refetchWork(group, work) },
+      // 3.9.31：原来的「删除首页图片」只能删封面，现改为平铺选页（勾任意几页一起删）
+      { a: 'pick', label: t('删除页面…'), danger: true, icon: ICON_IMG_OFF, run: () => openPagePicker(group, work) },
       { a: 'del', label: t('删除作品'), danger: true, icon: ICON_TRASH, run: () => apiDeleteWork(group, work) },
     );
     ctxMenu.show(e.clientX, e.clientY, items, work, group);

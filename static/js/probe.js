@@ -34,6 +34,9 @@ const probe = {
   kind: 'author', term: '', site: 'wnacg', works: [], sel: new Set(),
   busy: false, job: null, timer: null, wasRunning: false, sawRunning: false,
   total: 0, hasMore: false, nextStart: 1, loadingMore: false, domain: '',
+  // 3.9.1：外部库「重新获取」把作品带进来 → {group, work, pages, size, wh}；
+  // 非空即替换模式：下载成功后**替换外部库原包**，而不是落收件箱。
+  replace: null,
 };
 
 function probeKindOk(k) { return probeKinds().some(p => p[0] === k) ? k : 'author'; }
@@ -44,20 +47,33 @@ function probeSiteOk(s) {
 }
 
 /* ---------- 视图 ---------- */
-function renderProbe(kind, term, site) {
+function renderProbe(kind, term, site, replace) {
   hideEmpty(); hideGridEmpty();
   const prevKey = [probe.kind, probe.term, probe.site].join('\u0000');
+  const prevTarget = probe.replace ? probe.replace.group + '\u0000' + probe.replace.work : '';
+  const target = replace ? replace.group + '\u0000' + replace.work : '';
   probe.kind = probeKindOk(kind);
   probe.site = probeSiteOk(site);
   probe.term = (term || '').trim();
+  // 3.9.1 替换模式上下文（无则普通爬取）。目标没变就沿用旧对象——里面缓存着
+  // 页数/分辨率/体积，每次导航重拉一遍只会让横幅闪一下。
+  probe.replace = (replace && target === prevTarget) ? probe.replace : (replace || null);
   probe.sawRunning = false;      // 3.6.112：进页面重置——上次的"已结束"回到空闲（与清单爬虫对齐）
-  const same = prevKey === [probe.kind, probe.term, probe.site].join('\u0000');
-  if (!same) {                       // 换词条/换站点才清空；重进同一路由保留已搜结果
+  const same = prevKey === [probe.kind, probe.term, probe.site].join('\u0000')
+    && prevTarget === target;
+  if (!same) {                       // 换词条/换站点/换替换目标才清空；重进同一路由保留已搜结果
     probe.works = [];
     probe.sel = new Set();
     probe.hasMore = false;
   }
   renderProbeHead();
+  if (probe.replace) {
+    probeRefetchInit();         // 词条与"当前包"元信息从服务端补（异步，不阻塞）
+    // 3.9.15：看板**每次进页面都要接**，不能挂在 init 的 r.loaded 守卫后面。
+    // 替换成功不再自动跳走之后，同一目标重进会复用 probe.replace（loaded=true），
+    // init 直接 return → resume 一次都不跑 → 监视面板永远是空的。
+    probeRefetchResume(probe.replace);
+  }
   const grid = $('#grid');
   grid.className = 'grid probe-grid';
   if (probe.job && probe.job.running) {
@@ -67,11 +83,21 @@ function renderProbe(kind, term, site) {
   } else if (same && probe.works.length) {
     renderProbeResults();            // 任务结束后的 refresh 不清掉已有结果
   } else {
-    grid.innerHTML = probeEmptyHint(probe.term
-      ? tf('已填入「%1」，点「搜索」才开始查询（不再自动搜）', esc(probe.term))
-      : esc(t('选择站点后输入词条，点「搜索」开始：命中后勾选要爬的作品，下载完先放进收件箱，确认后再入库。')));
+    grid.innerHTML = probeEmptyHint(probeHintText());
   }
   probeWatchStart();          // 进页面就确保看护在跑（全局浮标/进度同步靠它）
+}
+
+/** 空态文案：换源模式与普通爬取的落点不同（替换原包 / 落收件箱），文案不能混用。 */
+function probeHintText() {
+  if (probe.replace) {
+    return probe.term
+      ? tf('已填入「%1」：点「搜索」找源，勾选一部后点「下载并替换」。', esc(probe.term))
+      : esc(t('输入词条后点「搜索」；命中后勾选一部更清晰的源，点「下载并替换」即可换掉原包。'));
+  }
+  return probe.term
+    ? tf('已填入「%1」，点「搜索」才开始查询（不再自动搜）', esc(probe.term))
+    : esc(t('选择站点后输入词条，点「搜索」开始：命中后勾选要爬的作品，下载完先放进收件箱，确认后再入库。'));
 }
 
 function probeEmptyHint(text) {
@@ -82,9 +108,15 @@ function renderProbeHead() {
   const chips = probeSites().map(([k, label]) =>
     '<button type="button" class="probe-kind' + (probe.site === k ? ' on' : '') +
     '" data-site="' + k + '">' + esc(label) + '</button>').join('');
+  // 文案分两套字面量（不拼字符串）：i18n 缺口报表按 `t('字面量')` 直连抽取
+  const title = probe.replace ? t('换源替换') : t('搜索下载器');
+  const hint = probe.replace
+    ? t('选站点 → 搜索 → 勾选一个源 → 下载并替换原包')
+    : t('选目标站点 → 输入词条 → 点搜索 → 勾选下载');
   $('#viewHead').innerHTML =
     '<button class="back" id="btnBack">← ' + esc(t('返回')) + '</button>' +
-    '<h2>⛏ ' + esc(t('搜索下载器')) + ' <span class="sub">' + esc(t('选目标站点 → 输入词条 → 点搜索 → 勾选下载')) + '</span></h2>' +
+    '<h2>⛏ ' + esc(title) + ' <span class="sub">' + esc(hint) + '</span></h2>' +
+    probeRefetchBanner() +
     '<div class="probe-kinds">' + chips + '</div>' +
     '<div class="probe-form">' +
       '<input id="probeTerm" placeholder="' + esc(tf('在 %1 站内搜索（作者 / 社团 / 同人 / 标题）', probeSiteLabel(probe.site))) +
@@ -95,7 +127,11 @@ function renderProbeHead() {
     // 3.7.56：进度面板放在视图头（而不是搜索结果底部）——任务一开始就看得见，
     // 没有词条、还没搜出结果时也在；点击右下角浮标回到这里即可看到明细。
     '<div class="probe-monitor probe-job hidden" id="probeJob"></div>';
-  $('#btnBack').addEventListener('click', () => { location.hash = '#/crawl'; });
+  $('#btnBack').addEventListener('click', () => {
+    // 从外部库带目标进来的，返回外部库那个社团（而不是爬虫页）
+    location.hash = (probe.replace && probe.replace.group)
+      ? '#/extlib/' + enc(probe.replace.group) : '#/crawl';
+  });
   $('#viewHead').querySelectorAll('.probe-kind').forEach(b => b.addEventListener('click', () => {
     const site = probeSiteOk(b.dataset.site);
     if (site === probe.site) return;
@@ -215,6 +251,7 @@ function probeInfoText() {
 
 /* ---------- 开始爬取 / 进度 ---------- */
 async function probeStart() {
+  if (probe.replace) { probeRefetchStart(); return; }   // 3.9.1 替换模式走换源流程
   const picks = probe.works.filter(w => probe.sel.has(w.aid))
     .map(w => ({ aid: w.aid, title: w.title, token: w.token || '', cover: w.cover || '' }));
   if (!picks.length) return;

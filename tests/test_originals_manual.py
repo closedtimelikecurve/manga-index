@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""原作分区的增删查与别名（3.6.83 从 test_originals_manual.py 拆出）。"""
+"""原作分区的增删查与别名（从 test_originals_manual.py 拆出）。"""
 import json
 import os
 import sys
@@ -43,7 +43,7 @@ def lib_env(tmp_path, monkeypatch):
     monkeypatch.setitem(app.CFG, "root", str(root))
     monkeypatch.setitem(app.CFG, "token", "")
     # 词条库全局态：端点内会整体重载，必须可还原（否则污染后续测试的解析结果）。
-    # 3.6.28 起用**纯内置名单**重建映射（load_originals(None) 不读任何 config）——
+    # 用**纯内置名单**重建映射（load_originals(None) 不读任何 config）——
     # 此前复制"进程启动态"，会把真实 config.json 里用户新加的词条带进来
     # （用户把分区归一成 'Fate Grand Order' 后 4 个测试连红，测试对用户数据敏感）。
     # 宽松归一要能命中内置名单才能测到变体归一，内置名单保持完整。
@@ -77,7 +77,7 @@ def _seed_fgo(lib_env):
 def _seed_builtin(lib_env):
     """文件名括号**字面等于内置原作名**的作品 → 解析产出内置 original 标签。
     分区靠 djc_parse 内置名单存活（config 词条库为空）——真实库里这类分区最常见，
-    也是 3.6.28「归一后旧分区复活」报障的宿主：内置词条不随词条库删除。"""
+    也是 「归一后旧分区复活」报障的宿主：内置词条不随词条库删除。"""
     circ = lib_env / "社团C"
     circ.mkdir()
     _make_zip(circ / "[社团C] 内置原作测试 (FateGrand Order).zip")
@@ -111,7 +111,7 @@ def test_originals_add_idempotent_and_survives_rescan(lib_env):
     keys = [h["key"] for h in meta_store.originals_search("Fate")]
     assert meta_store.originals_add(TERM, keys) == 1
     assert meta_store.originals_add(TERM, keys) == 0          # 幂等
-    # 强制重扫：manual original 不被对账删除（3.6.19 核心不变量）
+    # 强制重扫：manual original 不被对账删除（核心不变量）
     app.get_library(force=True)
     assert _has_original(KEY, TERM)
     zones = {z["name"]: z["works"] for z in meta_store.originals_all()}
@@ -146,9 +146,9 @@ def test_originals_endpoints_create_and_remove_zone(lib_env):
 
 
 def test_originals_add_keeps_user_input_verbatim(lib_env):
-    """3.6.27 用户需求：创建分区**不做宽松归一**——用户输入什么就建什么分区名。
+    """用户需求：创建分区**不做宽松归一**——用户输入什么就建什么分区名。
 
-    （旧行为 3.6.19~3.6.26 会把 "fate grand order" 归一到内置规范名 "FateGrandOrder"。
+    （旧行为 会把 "fate grand order" 归一到内置规范名 "FateGrandOrder"。
     用户要求：宽松归一只能出现在"文件名 → 归入分区"的归档路径。）"""
     _seed(lib_env)
     client = app.app.test_client()
@@ -164,7 +164,7 @@ def test_originals_add_keeps_user_input_verbatim(lib_env):
 
 
 def test_config_post_clears_stale_original_tags(lib_env):
-    """词条库经 /api/config 删词条 → stale manual 标签显式清库（3.6.19）。"""
+    """词条库经 /api/config 删词条 → stale manual 标签显式清库。"""
     _seed(lib_env)
     client = app.app.test_client()
     client.post("/api/originals/add", json={"term": "Grand Order"})
@@ -176,7 +176,7 @@ def test_config_post_clears_stale_original_tags(lib_env):
 
 
 def test_original_alias_registers_normalizes_and_deletes(lib_env):
-    """原作别名（3.6.19 #20）：变体 → 规范名，解析器据此把变体括号归并同一分区；
+    """原作别名（#20）：变体 → 规范名，解析器据此把变体括号归并同一分区；
     删除别名后回归 other。"""
     _seed(lib_env)
     client = app.app.test_client()
@@ -207,11 +207,11 @@ def test_original_alias_registers_normalizes_and_deletes(lib_env):
     assert ("other", "Fate_Grand_Order") in tags
 
 
-# ---------- 3.6.20 #25：添加原作明示归并，不静默跳转 ----------
+# ---------- #25：添加原作明示归并，不静默跳转 ----------
 
 def test_originals_search_reports_similar_zones(lib_env):
     """预览返回宽松匹配的既有分区——前端据此提示"已有写法相近的分区"。
-    3.6.27 起只提示、不自动并入（添加分区不归一）。"""
+    只提示、不自动并入（添加分区不归一）。"""
     _seed(lib_env)
     client = app.app.test_client()
     # 直接按精确名建分区（add 不再把变体归一到内置规范名）
@@ -226,7 +226,7 @@ def test_originals_search_reports_similar_zones(lib_env):
 
 
 def test_originals_add_reports_existed(lib_env):
-    """add 返回 existed：与既有分区**字面**同名（3.6.27 起不再按宽松串判存在）。"""
+    """add 返回 existed：与既有分区**字面**同名（不再按宽松串判存在）。"""
     _seed(lib_env)
     client = app.app.test_client()
     j = client.post("/api/originals/add", json={"term": "Grand Order"}).get_json()
@@ -313,7 +313,7 @@ def test_original_alias_post_normalizes_canonical_before_merge(lib_env):
     assert j3.status_code == 400
 
 
-# ---------- 3.6.21：原作分区改名 / 合并（用户需求） ----------
+# ---------- 原作分区改名 / 合并（用户需求） ----------
 
 def test_originals_rename_moves_tags_and_config(lib_env):
     """改名：只搬标签（零文件操作）+ 旧词条删、新词条加 + 旧分区消失 + 重扫不复活。"""
@@ -347,7 +347,7 @@ def test_originals_rename_moves_tags_and_config(lib_env):
 
 
 def test_originals_rename_keeps_variant_distinct(lib_env):
-    """3.6.27 用户需求：改分区名**不做宽松归一**——改成宽松相近但不字面相同的名字时，
+    """用户需求：改分区名**不做宽松归一**——改成宽松相近但不字面相同的名字时，
     就是一个**独立分区**，不再自动并入既有分区（旧行为会并入，用户无法改名）。"""
     _seed(lib_env)
     _seed_fgo(lib_env)
@@ -375,7 +375,7 @@ def test_originals_rename_keeps_variant_distinct(lib_env):
 
 
 def test_originals_rename_to_spaced_name_takes_effect(lib_env):
-    """3.6.27 用户报障回归：把「FateGrandOrder」改成「Fate Grand Order」（只加空格）
+    """用户报障回归：把「FateGrandOrder」改成「Fate Grand Order」（只加空格）
     **必须真的改名**。旧实现按宽松归一判定"写法相同"→ 返回"名称未变化"，用户改不动分区名。
 
     同时：仅写法不同的改名会自动把旧名登记为别名，保证重扫后文件名里的旧写法
@@ -426,7 +426,7 @@ def test_originals_rename_empty_zone_just_removes_it(lib_env):
     app.CFG["originals"] = [TERM]
     app.state.originals, app.state.norm_to_canon = app._reload_originals()
     assert TERM in app.state.originals
-    # 3.6.36 #34：空分区（词条库有词、库内无作品）现在**可见**（0 部）——
+    # #34：空分区（词条库有词、库内无作品）现在**可见**（0 部）——
     # 「允许添加空原作区，作品手动补齐」；旧语义"孤立词条不显示"已被 #34 刻意推翻。
     zones = {z["name"]: z["works"]
              for z in client.get("/api/originals").get_json()["originals"]}
@@ -442,7 +442,7 @@ def test_originals_rename_empty_zone_just_removes_it(lib_env):
     assert TERM not in zones
 
 
-# ---------- 3.6.28：内置名单分区改名/归并后旧分区不得复活 ----------
+# ---------- 内置名单分区改名/归并后旧分区不得复活 ----------
 
 
 def test_create_empty_zone_via_add_endpoint(lib_env):

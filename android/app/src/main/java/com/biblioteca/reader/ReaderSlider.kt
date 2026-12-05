@@ -56,7 +56,11 @@ fun ReaderSliderRow(page: Int, total: Int, visible: Boolean, onSeek: (Int) -> Un
         exit = fadeOut() + shrinkVertically(shrinkTowards = Alignment.Bottom),
         modifier = modifier
     ) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
+        // 3.7.123：底部这条与顶栏用同一块半透明底（0x99060411）——原先它完全透明、图片直接
+        // 透上来，和顶栏的 60% 深色不是一套；用户要求上下一致。上下 padding 保持 2dp：
+        // 音声面板在滑轨之上留了 36dp，把这条撑高会与它贴到一起。
+        Row(Modifier.fillMaxWidth().background(Color(0x99060411))
+            .padding(horizontal = 12.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically) {
             PageSlider(page = page, total = total,
                 onSeek = onSeek,

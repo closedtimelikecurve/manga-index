@@ -1,15 +1,15 @@
 # -*- coding: utf-8 -*-
-"""routes/theme.py —— 主题域路由（3.6.115 抽屉「主题」；3.6.116 背景图图库；3.6.122 按端选用）。
+"""routes/theme.py —— 主题域路由（抽屉「主题」；背景图图库；按端选用）。
 
 本文件只做 HTTP 薄层：解析请求 → 调 `services.theme_store` 的纯原语 → 返回字节/JSON。
 文件/路径规则（白名单、魔数、副本读写、active 记录、内置图注册表）在
 `services/theme_store.py`；**本模块的模块级路径常量仍在**——它们是测试打桩面（纪律 §4.1）。
 
-3.6.122 起「图库」与「当前选用」分开：
+「图库」与「当前选用」分开：
 * 图库是**一份**（`_state/theme_gallery/` + `static/img/gallery/` 的内置图），双端共用；
 * 「当前选用」**按端各记一份**：`_state/theme_active_<client>.txt` + `_state/theme_bg_<client>.<ext>`，
   `client` 取 `?client=web|app`（body 的 `client`、`X-Client` 头兜底），**缺省 app**
-  （唯一会省略参数的是 ≤3.7.78 的旧 APK；默认 app 保证旧包不覆盖网页的选择）。
+  （唯一会省略参数的是 ≤旧 APK；默认 app 保证旧包不覆盖网页的选择）。
 
 * GET    /api/theme/bg              当前端背景字节（本端副本优先，否则默认 static/img/bg.jpg）。
   **公开端点**（<img> 带不了 X-Token；背景图非敏感）。
@@ -19,7 +19,7 @@
 * POST   /api/theme/gallery         上传入库，**不改当前背景**（jpg/png/webp，≤8MB，魔数校验）。
 * GET    /api/theme/gallery/<name>  图库图片字节。**公开端点**（与背景图同理）。
 * DELETE /api/theme/gallery/<name>  删用户图；内置图一律 400。删的是某端 active 时该端恢复默认。
-* hero 四端点（3.6.118）保持全局单份：首页横幅是网页专属（APP 首页用打包资源）。
+* hero 四端点保持全局单份：首页横幅是网页专属（APP 首页用打包资源）。
 
 规矩与其它 routes 一致：不 import app，一律 h()/common 按名解析；ROUTES + register()。
 """
@@ -35,10 +35,10 @@ _GALLERY_DIR = os.path.join(_STATE_DIR, "theme_gallery")
 _BUILTIN_DIR = os.path.join(common.APP_DIR, "static", "img", "gallery")
 _THEME_BG_DEFAULT = os.path.join(common.APP_DIR, "static", "img", "bg.jpg")
 _THEME_BG_MAX = ts.MAX_BYTES
-# 3.6.121 及以前的「全局」槽位：只用于一次性迁移与迁移失败时的读取兜底，不再被写入。
+# 及以前的「全局」槽位：只用于一次性迁移与迁移失败时的读取兜底，不再被写入。
 _LEGACY_ACTIVE_FILE = os.path.join(_STATE_DIR, "theme_active.txt")
 _LEGACY_BG_BASE = os.path.join(_STATE_DIR, "theme_bg")
-# hero 槽位（3.6.118）：全局单份，机制与背景图同构
+# hero 槽位：全局单份，机制与背景图同构
 _THEME_HERO_BASE = os.path.join(_STATE_DIR, "theme_hero")
 _THEME_HERO_DEFAULT = os.path.join(common.APP_DIR, "static", "img", "hero.jpg")
 _HERO_ACTIVE_FILE = os.path.join(_STATE_DIR, "hero_active.txt")

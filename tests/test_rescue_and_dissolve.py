@@ -108,7 +108,7 @@ def test_rename_circle_basic(lib_env):
 
 
 def test_rename_circle_merges_into_existing(lib_env):
-    """3.7.4：改名撞上已存在的社团 → 合并（作品并入，源目录清除），不再是报错拒绝。"""
+    """改名撞上已存在的社团 → 合并（作品并入，源目录清除），不再是报错拒绝。"""
     root = lib_env
     for c in ("社团A", "社团B"):
         (root / c).mkdir(parents=True)
@@ -190,8 +190,10 @@ def test_chunked_upload_end_to_end(lib_env):
     assert r.status_code == 200, r.get_json()
     j = r.get_json()
     assert j["imported"] == 1
-    got = list((root / "社团甲").glob("*分块作品*.zip"))   # 文件名带词条 → 归档到社团甲
-    assert len(got) == 1
+    # 分块上传与普通导入同一条管线，同样只进收件箱，不再直接归档到社团甲
+    got = list(Path(app._inbox_dir()).glob("*分块作品*.zip"))
+    assert len(got) == 1, os.listdir(app._inbox_dir())
+    assert not list((root / "社团甲").glob("*.zip"))
     import hashlib
     assert hashlib.md5(got[0].read_bytes()).hexdigest() == hashlib.md5(data).hexdigest()
     # 会话分块已清理
@@ -225,9 +227,10 @@ def test_import_sniffs_extensionless_zip(lib_env):
     with app.app.app_context():
         resp = app._import_process(entries)
     j = resp.get_json()
-    assert j["imported"] == 1, j                        # 嗅探为 zip → 正常导入
-    moved = list((root / "半里バード").glob("*.zip"))
-    assert len(moved) == 1 and moved[0].name.endswith(".zip")   # 规范化名与原名不同，按目录断言
+    assert j["imported"] == 1, j                        # 嗅探为 zip → 正常收下
+    # 落点是收件箱；扩展名嗅探必须保留，否则收件箱里那份认不出是压缩包
+    moved = list(Path(app._inbox_dir()).glob("*.zip"))
+    assert len(moved) == 1, os.listdir(app._inbox_dir())
 
 
 # ---------- 解散/删除社团后自动清理空文件夹 ----------
@@ -251,3 +254,27 @@ def test_dissolve_auto_cleans_empty_dirs(lib_env):
     assert "自动清理" in j["message"]
     assert not leftover.exists()
     assert (root / "社团乙").exists()              # 有作品的社团本身保留
+
+
+def test_merge_circle_clears_old_circle_field(lib_env):
+    """合并后作品的 circle 不能残留旧名。
+
+    只迁 group_name 的话，重扫 `_scan_collect` 会按 `works.circle` 重建社团册，
+    旧社团立刻复活成"0 部作品"的幽灵，而搬过去的作品在目标社团页里一部都不显示。
+    """
+    root = lib_env
+    (root / "旧社").mkdir()
+    (root / "新社").mkdir()
+    with zipfile.ZipFile(str(root / "旧社" / "[旧社 (画师甲)] 作品.zip"), "w") as z:
+        z.writestr("01.jpg", JPG)
+    with zipfile.ZipFile(str(root / "新社" / "[新社] 底.zip"), "w") as z:
+        z.writestr("01.jpg", JPG)
+    app.get_library(force=True)
+    r = app.app.test_client().post("/api/rename-circle",
+                                   json={"group": "旧社", "new_name": "新社"})
+    assert r.status_code == 200, r.get_json()
+    lib = app.get_library(force=True)
+    g = next(x for x in lib["groups"] if x["name"] == "新社")
+    # 只断言字段迁移：幽灵社是否消失取决于"旧名其实是个画师"（那由 reconcile +
+    # artist_circles 负责），这条用例里 旧社 没有画师映射，文件名会把它重新登记回来。
+    assert all((w.get("circle") or "") != "旧社" for w in g["works"]),         [(w.get("name"), w.get("circle")) for w in g["works"]]

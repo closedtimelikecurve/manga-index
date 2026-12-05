@@ -77,21 +77,30 @@ internal fun Api.renameArtist(from: String, to: String): String =
         .optString("message", AppI18n.s("已改名"))
 
 
-/** 词条黑名单 + 豁免名单读取。返回 (builtin, custom, exempt) */
-internal fun Api.blacklistGet(): Triple<List<String>, List<String>, List<String>> {
+/** 三份词条名单（3.9.13）：group=汉化组关键词，blacklist=黑名单，exempt=豁免。 */
+internal data class TermLists(val group: List<String>, val blacklist: List<String>,
+                              val exempt: List<String>)
+
+
+/** 词条名单读取。旧面板没有 group 字段 → 空表（另两份仍可编辑），不视为出错。 */
+internal fun Api.blacklistGet(): TermLists {
     val j = getJson("/api/blacklist")
     fun arr(key: String): List<String> {
         val a = j.optJSONArray(key) ?: return emptyList()
         return (0 until a.length()).map { a.optString(it) }.filter { it.isNotBlank() }
     }
-    return Triple(arr("builtin"), arr("custom"), arr("exempt"))
+    return TermLists(arr("group"), arr("custom"), arr("exempt"))
 }
 
 
-/** 词条黑名单/豁免保存（全量替换自定义与豁免两个名单），返回结果文案 */
-internal fun Api.blacklistSave(custom: List<String>, exempt: List<String>): String =
+/** 词条名单保存（三份全量替换），返回结果文案。
+ *
+ *  三份都发：后端只改**传了的**键，所以旧面板收到 group 也只会忽略。 */
+internal fun Api.blacklistSave(group: List<String>, blacklist: List<String>,
+                              exempt: List<String>): String =
     postJson("/api/blacklist",
-        JSONObject().put("custom", org.json.JSONArray(custom))
+        JSONObject().put("group", org.json.JSONArray(group))
+            .put("custom", org.json.JSONArray(blacklist))
             .put("exempt", org.json.JSONArray(exempt))).optString("message", AppI18n.s("已保存"))
 
 

@@ -105,7 +105,7 @@ def test_swr_stale_serves_and_refreshes(zip_lib):
 def _scan_endpoints_and_funcs():
     """收集 app.py + routes/*.py 的顶层函数与端点名（端点两个来源：装饰器 / ROUTES 表）。"""
     files = [os.path.join(PROG_DIR, "app.py")]
-    # 3.6.58：业务 helper 已下沉 services/，调用图必须一起扫；panel/ 是资源层
+    # 业务 helper 已下沉 services/，调用图必须一起扫；panel/ 是资源层
     for sub in ("routes", "services", "panel"):
         d = os.path.join(PROG_DIR, sub)
         files += [os.path.join(d, n) for n in sorted(os.listdir(d))
@@ -158,7 +158,7 @@ def test_mutation_gate_covers_all_lib_touch_endpoints():
     """凡（直接或间接）调用 _lib_touch 的路由端点必须登记进 _MUTATING_ENDPOINTS，
     否则其文件操作会与后台重扫并发（扫描器句柄 → WinError 32）。
 
-    3.6.54 起扫描范围含 `routes/*.py`，识别 `ROUTES` 注册表与 `h().xxx()` 调用。
+    扫描范围含 `routes/*.py`，识别 `ROUTES` 注册表与 `h().xxx()` 调用。
     **不要把范围缩回 app.py**，否则搬出去的路由会失去这道保护。
     """
     funcs, endpoints = _scan_endpoints_and_funcs()

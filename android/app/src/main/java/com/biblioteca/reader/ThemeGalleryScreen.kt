@@ -173,9 +173,9 @@ private fun GalleryHead(count: Int, slot: String, onSlot: (String) -> Unit, onAd
     }
 }
 
-/** 槽位切换小胶囊（与别名页 chips 同形态）。 */
+/** 槽位切换小胶囊（与别名页 chips 同形态；本地图库 3.7.126 复用同一形态）。 */
 @Composable
-private fun GallerySlotChip(label: String, on: Boolean, onClick: () -> Unit) {
+internal fun GallerySlotChip(label: String, on: Boolean, onClick: () -> Unit) {
     Text(label, color = if (on) Color(0xFF1C1433) else TXT, fontSize = 12.sp, maxLines = 1,
         modifier = Modifier.clip(RoundedCornerShape(999.dp))
             .background(if (on) ACCENT else Color(0x24FFFFFF))

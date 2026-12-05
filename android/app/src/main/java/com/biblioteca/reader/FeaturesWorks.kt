@@ -44,10 +44,15 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.round
 import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.layout.boundsInRoot
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -74,6 +79,8 @@ fun WorksHitGrid(hits: List<Api.WorkHit>, onOpenReader: (String, String) -> Unit
                  onOpenArtist: (String) -> Unit = {},
                  // 3.6.27 需求4：作品卡上的原作标签可点进该原作分区
                  onOpenOriginal: (String) -> Unit = {},
+                 // 3.7.134：作品卡社团标签可点进社团页（原作分区页此前点了没反应）
+                 onOpenCircle: (String) -> Unit = {},
                  // 3.7.22 #24：网格头部插槽（原作分区封面横幅+说明）——随网格一起滚动，
                  // 与画师页/社团页同规格（封面是 LazyGrid 首 item，不是 Column 固定块）
                  header: (@Composable () -> Unit)? = null) {
@@ -88,9 +95,15 @@ fun WorksHitGrid(hits: List<Api.WorkHit>, onOpenReader: (String, String) -> Unit
         if (header != null) {
             item(span = { GridItemSpan(maxLineSpan) }) { header() }
         }
-        items(hits, key = { it.group + "/" + it.work.name }) { h ->
+        // 3.9.18：`key` 必须**唯一**，否则 LazyGrid 直接抛
+        // `Key "x" was already used` 闪退（不是画错一个格子，是整页崩）。
+        // 服务端已按物理路径去重，但同一社团下两个不同路径解析出同名作品时仍会撞——
+        // 换源改名撞名、手工往目录里放两份都能造出来（3.9.17 报障的"进分区偶尔崩"）。
+        // 这里按 `group/name` 再兜一层：多出来的那份不解绑数据，只是不渲染第二张卡。
+        items(hits.distinctBy { it.group + "/" + it.work.name },
+              key = { it.group + "/" + it.work.name }) { h ->
             WorkHitCard(h, onOpenReader, onLongPressWork, showBadges, showAuthors,
-                onOpenArtist, onOpenOriginal)
+                onOpenArtist, onOpenOriginal, onOpenCircle)
         }
     }
 }
@@ -104,15 +117,11 @@ fun WorksHitGrid(hits: List<Api.WorkHit>, onOpenReader: (String, String) -> Unit
 private fun WorkHitCard(h: Api.WorkHit, onOpenReader: (String, String) -> Unit,
                         onLongPressWork: (String, String, IntRect) -> Unit,
                         showBadges: Boolean, showAuthors: Boolean,
-                        onOpenArtist: (String) -> Unit, onOpenOriginal: (String) -> Unit) {
+                        onOpenArtist: (String) -> Unit, onOpenOriginal: (String) -> Unit,
+                        onOpenCircle: (String) -> Unit = {}) {
     var cardRect by remember { mutableStateOf(IntRect.Zero) }
     Column(Modifier
-        .onGloballyPositioned { p ->
-            cardRect = IntRect(
-                p.positionInRoot().x.toInt(), p.positionInRoot().y.toInt(),
-                (p.positionInRoot().x + p.size.width).toInt(),
-                (p.positionInRoot().y + p.size.height).toInt())
-        }
+        .onGloballyPositioned { p -> cardRect = IntRect(p.positionInRoot().round(), p.size) }
         .clip(RoundedCornerShape(10.dp))
         .background(CARD_BG)
         .clickable { onOpenReader(h.group, h.work.name) }) {
@@ -123,31 +132,40 @@ private fun WorkHitCard(h: Api.WorkHit, onOpenReader: (String, String) -> Unit,
                 onLongClick = { onLongPressWork(h.group, h.work.name, cardRect) }),
             contentAlignment = Alignment.Center) {
             if (h.work.hasCover) {
-                AsyncImage(
-                    model = Api.coverUrl(h.group, h.work.name),
-                    contentDescription = h.work.name,
-                    contentScale = ContentScale.Crop,
+                AsyncImage(model = Api.coverUrl(h.group, h.work.name),
+                    contentDescription = h.work.name, contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize())
             } else Text("📄", fontSize = 30.sp)
-            if (showBadges) ReadingBadges(h.group, h.work.name)
+            if (showBadges) ReadingBadges(h.group, h.work.name, h.work.wm)
         }
         Column(Modifier.padding(8.dp)) {
             Text(h.work.name.dispWorkName(), color = TXT, fontSize = 12.sp,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
             val circleTag = if (h.work.circle.isNotEmpty()) h.work.circle else h.group
-            Text("🏢 " + circleTag,
-                color = MUTED, fontSize = 10.sp,
-                maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.tagCopy(circleTag))
-            // 3.6.19：合作画师可点标签（点击进画师档案；仅原作分区页开启）
-            if (showAuthors) WorkCardPersonals(h, onOpenArtist)
-            // 3.6.27 需求4：作品卡下方显示原作标签（可点进该原作分区）
-            WorkCardOriginals(h, onOpenOriginal)
+            // 3.7.134：社团标签可点跳社团页；3.7.137 统一规格：标签合并为**一行滑轨**
+            // （此前社团 chip 独占一行、画师/原作另一行，与画师页/社团页的一行滑轨不同）。
+            Row(Modifier.padding(top = 3.dp).horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text("🏢 " + circleTag, color = ACCENT2, fontSize = 10.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.clip(RoundedCornerShape(999.dp))
+                        .background(Color(0x1AFFFFFF))
+                        .tagClickable(circleTag) { onOpenCircle(circleTag) }
+                        .padding(horizontal = 8.dp, vertical = 2.dp))
+                // 3.6.19：合作画师可点标签（点击进画师档案；仅原作分区页开启）
+                if (showAuthors) WorkCardPersonals(h, onOpenArtist)
+                WorkCardOriginals(h, onOpenOriginal)
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(AppI18n.sf("%1 页", h.work.pages), color = Color(0xFF9A8FB8), fontSize = 10.sp,
+                    modifier = Modifier.weight(1f))
+                FavHeart("work", "${h.group}/${h.work.name}", LocalContext.current)
+            }
         }
     }
 }
 
-/** 作品卡的合作画师标签行（3.7.48 从 WorkHitCard 抽出）。 */
+/** 作品卡的合作画师标签行（3.7.48 从 WorkHitCard 抽出；3.7.137 chip 内边距归一 8/2）。 */
 @Composable
 private fun WorkCardPersonals(h: Api.WorkHit, onOpenArtist: (String) -> Unit) {
     h.work.authors.forEach { a ->
@@ -156,23 +174,24 @@ private fun WorkCardPersonals(h: Api.WorkHit, onOpenArtist: (String) -> Unit) {
             modifier = Modifier.clip(RoundedCornerShape(999.dp))
                 .background(Color(0x1AFFFFFF))
                 .tagClickable(a) { onOpenArtist(a) }
-                .padding(horizontal = 6.dp, vertical = 2.dp))
+                .padding(horizontal = 8.dp, vertical = 2.dp))
     }
 }
 
 /** 原作标签行（3.7.51 提为公共组件）：**任何分区的作品卡**都该显示原作标签。
  *  此前只有原作分区页有，因为只有那边的数据带 tags；服务端现已随画师 / 续读接口
- *  下发 originals，社团页 / 画师页 / 续读页统一调用本组件。 */
+ *  下发 originals，社团页 / 画师页 / 续读页统一调用本组件。
+ *  3.7.137 chip 内边距归一 8/2、去 top=2（各处都放在 spacedBy 滑轨行里，靠行距分隔）。 */
 @Composable
 fun WorkOriginalsRow(originals: List<String>, onOpenOriginal: (String) -> Unit) {
     originals.forEach { o ->
         Text("🎴 $o", color = Color(0xFF7FD4FF), fontSize = 10.sp,
             maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 2.dp)
+            modifier = Modifier
                 .clip(RoundedCornerShape(999.dp))
                 .background(Color(0x1A4FC3F7))
                 .tagClickable(o) { onOpenOriginal(o) }
-                .padding(horizontal = 6.dp, vertical = 2.dp))
+                .padding(horizontal = 8.dp, vertical = 2.dp))
     }
 }
 
@@ -253,7 +272,8 @@ private fun TagWorksContent(type: String, tag: String, cover: Api.CircleCover?,
         },
         onOpenReader = onOpenReader, gridState = gridState,
         onLongPressWork = onLongPressWork, onOpenArtist = onOpenArtist,
-        onOpenOriginal = onOpenOriginal, worksSort = worksSort, worksAsc = worksAsc)
+        onOpenOriginal = onOpenOriginal, onOpenCircle = onOpenCircle,
+        worksSort = worksSort, worksAsc = worksAsc)
 }
 
 /** 拉取标签作品 + 旧名别名（3.7.46 抽出：合并原 load() 与 oldAliases 两个 LaunchedEffect）。
@@ -273,11 +293,18 @@ private fun tagWorksLoad(scope: CoroutineScope, type: String, tag: String,
     scope.launch {
         onError("")
         try {
-            onHits(withContext(Dispatchers.IO) { Api.tagWorks(type, tag) })
-            onOldAliases(if (type != "original") emptyList() else runCatching {
-                withContext(Dispatchers.IO) { Api.aliasList("original") }
-                    .filterValues { it == tag }.keys.toList()
-            }.getOrDefault(emptyList()))
+            if (localMode) {
+                // 3.7.117 本地模式：作品表来自本地条目；本地没有别名表，旧名 chip 留空。
+                onHits(withContext(Dispatchers.IO) {
+                    LocalLibrary.tagWorks(LibraryStore.entries(), type, tag) })
+                onOldAliases(emptyList())
+            } else {
+                onHits(withContext(Dispatchers.IO) { Api.tagWorks(type, tag) })
+                onOldAliases(if (type != "original") emptyList() else runCatching {
+                    withContext(Dispatchers.IO) { Api.aliasList("original") }
+                        .filterValues { it == tag }.keys.toList()
+                }.getOrDefault(emptyList()))
+            }
         } catch (e: Exception) { onError(e.message ?: e.toString()) }
         onDone()
     }
@@ -307,6 +334,7 @@ private fun TagWorksBody(
     onLongPressWork: (String, String, IntRect) -> Unit,
     onOpenArtist: (String) -> Unit,
     onOpenOriginal: (String) -> Unit,
+    onOpenCircle: (String) -> Unit,
     worksSort: String,
     worksAsc: Boolean
 ) {
@@ -325,13 +353,13 @@ private fun TagWorksBody(
                 // 3.6.151：时间 / 文件大小 / 名称三档（3.7.69 起时间用 addedAt，删首页图等
                 // 重写操作会推进 mtime，作品会错误顶到"最新"；0 值老数据兜底 mtime）
                 sortWorksList(hits, worksSort, worksAsc,
-                    { (if (it.work.addedAt > 0) it.work.addedAt else it.work.mtime) },
+                    { addedSortKey(it.work.addedAt) },
                     { it.work.size },
-                    { it.work.name }),
+                    { it.work.name }, { it.work.nameSortKey }),
                 onOpenReader, gridState = gridState,
                 onLongPressWork = onLongPressWork,
                 showBadges = true, showAuthors = true, onOpenArtist = onOpenArtist,
-                onOpenOriginal = onOpenOriginal,
+                onOpenOriginal = onOpenOriginal, onOpenCircle = onOpenCircle,
                 header = header)
         }
     }
@@ -345,17 +373,18 @@ private fun TagWorksBody(
 private fun TagWorksTopRow(type: String, tag: String, onBack: () -> Unit,
                            onOpenArtist: (String) -> Unit, onAdd: () -> Unit,
                            onProbe: (() -> Unit)?) {
-    Row(Modifier.fillMaxWidth().padding(16.dp, 12.dp), verticalAlignment = Alignment.CenterVertically) {
+    AppTopBarShell {
         Text("←", color = TXT, fontSize = 20.sp,
             modifier = Modifier.clickable { onBack() }.padding(end = 10.dp))
         // 3.6.36 #32：对齐画师页——顶部行只放页面标识，分区名移到封面下方大字
         Text(if (type == "original") AppI18n.s("🎴 同人分区") else "🏷 " + (tagLabels()[type] ?: type),
             color = TXT, fontSize = 18.sp, modifier = Modifier.weight(1f))
-        if (type == "original") {
+        // 3.7.117 本地模式：这两个入口都要联网（加作品要写服务端、爬取要出网），本地模式不渲染。
+        if (type == "original" && !localMode) {
             // 3.6.36 #33：手动添加作品（右上角）
             TopChip(AppI18n.s("＋ 添加"), onAdd)
         }
-        if (onProbe != null) {
+        if (onProbe != null && !localMode) {
             Spacer(Modifier.width(6.dp))
             TopChip("⛏ " + AppI18n.s("联网获取"), onProbe)
         }

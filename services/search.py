@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""services/search.py —— 全文检索（FTS5 trigram + LIKE 兜底），3.6.76 从 meta_store 拆出。
+"""services/search.py —— 全文检索（FTS5 trigram + LIKE 兜底），从 meta_store 拆出。
 
 **为什么单独成文件**：拆分时 `meta_store` 已顶到 1626 行的冻结上限，任何原地拆分都会让文件超限
-（3.6.84 再拆备份/原作/画师三条支线后落到 516 行）。检索是"只读 + 纯查询装配"，
+（再拆备份/原作/画师三条支线后落到 516 行）。检索是"只读 + 纯查询装配"，
 搬走不影响任何写路径的语义。
 
 **为什么 `meta_store` 用 `__getattr__` 再导出而不是普通 import**：
@@ -23,7 +23,7 @@ import meta_store as meta
 
 
 def _fw_variant(s):
-    """半角 → 全角变体（3.6.38 #38）：NFKC 只能全角→半角，反向得手工映射
+    """半角 → 全角变体（#38）：NFKC 只能全角→半角，反向得手工映射
     （半角 query「ぼっち・ざ・ろっく!」要能命中全角内容「ぼっち・ざ・ろっく！」）。
     只转 ASCII 可打印区（0x21~0x7E → 0xFF01~0xFF5E）与空格（→ U+3000）。"""
     out = []

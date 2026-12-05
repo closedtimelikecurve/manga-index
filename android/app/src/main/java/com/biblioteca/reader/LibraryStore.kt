@@ -15,9 +15,10 @@ import kotlin.concurrent.withLock
  * library/
  * ├── works/<group>/<work>.zip     ← 原样作品包（服务端 /api/export/file 原字节，不改名不改包）
  * ├── covers/<group>/<work>.jpg    ← 封面快照（服务端 /cover 缩略图）
- * └── meta/library.json            ← 书架元数据（v1 用 JSON：条目数百级，SQLite 属过度）
+ * └── library.db                   ← 书架元数据（3.7.116 起 SQLite，字段级拆表；旧 meta/library.json 首次启动迁移后改名留档）
  * ```
- * 写入策略：临时文件 + rename 原子替换；损坏时重置为空并保留作品文件（用户可重新登记）。
+ * 写入策略：SQLite 事务整表替换（LibraryDb.replaceAll）；库读不动时按 works/ 磁盘重建，
+ * 作品文件始终保留，用户可重新登记。旧 JSON 只在迁移时读一次，绝不删除。
  * 条目的 server_size / server_mtime 记录**下载时**的 manifest 值 —— 更新检测 = 现查 manifest
  * 与之比对（有更新），检查本身不回写这两个字段。用户附加事实（阅读进度）本地一份、
  * 服务器一份；离线时进度先进 pending 队列，联网后由 App 启动/探活成功时冲账。
@@ -26,6 +27,8 @@ object LibraryStore {
     private const val SCHEMA = 1
     private val MEDIA_SUFFIXES = listOf(".jpg", ".jpeg", ".png", ".gif", ".webp", ".webm", ".mp4")
     private val lock = ReentrantLock()
+    /** 3.7.116：SQLite 句柄（init 时建，生命周期跟随进程）。 */
+    private var db: LibraryDb? = null
 
     /** 运行期全局状态：面板可达性（App 启动/周期探活维护；离线时阅读走 LocalSource） */
     object Runtime {
@@ -72,6 +75,15 @@ object LibraryStore {
     fun coverFile(ctx: Context, group: String, work: String): File =
         File(coversDir(ctx), "$group/$work.jpg")
 
+    /** 3.7.117 本地模式：按「社团 / 作品」取封面快照（无快照或空文件返回 null，调用方回落占位）。
+     *  用 ctxRef 而不是让调用方传 Context —— 唯一的调用点是 `Api.coverUrl`，
+     *  那里是纯函数式的 URL 拼装，拿不到 Context。 */
+    fun coverFileOf(group: String, work: String): File? {
+        val ctx = ctxRef ?: return null
+        val f = coverFile(ctx, group, work)
+        return if (f.exists() && f.length() > 0) f else null
+    }
+
     private fun metaFile(ctx: Context): File = File(File(root(ctx), "meta"), "library.json")
 
     // ---------------- 进程内状态 ----------------
@@ -86,36 +98,56 @@ object LibraryStore {
             ctxRef = ctx.applicationContext
             if (loaded) return
             loaded = true
-            val f = metaFile(ctx)
+            val helper = LibraryDb(ctx)
+            db = helper
             try {
-                val obj = JSONObject(f.readText())
-                if (obj.optInt("v") != SCHEMA) {
-                    // 版本不认识 ≠ 书架空了：文件在 works/ 里，按磁盘重建再继续
-                    backupBrokenMeta()
-                    rebuildFromDiskLocked()
-                    return
-                }
-                for (i in 0 until (obj.optJSONArray("entries")?.length() ?: 0)) {
-                    val e = entryFromJson(obj.getJSONArray("entries").getJSONObject(i))
-                    if (e != null) entriesMap[e.key] = e
-                }
-                for (i in 0 until (obj.optJSONArray("pending")?.length() ?: 0)) {
-                    val p = obj.getJSONArray("pending").getJSONObject(i)
-                    val pr = PendingReading(p.optString("key"), p.optInt("page"),
-                        if (p.isNull("finished")) null else p.optBoolean("finished"), p.optLong("at"))
-                    if (pr.key.isNotEmpty()) pendingMap[pr.key] = pr
-                }
+                val (es, ps) = helper.loadAll()
+                for (e in es) entriesMap[e.key] = e
+                for (p in ps) pendingMap[p.key] = p
             } catch (e: Exception) {
-                // 元数据损坏绝不能"清空书架"：作品文件还在 works/ 里，用户看到的是
-                // "本地下载的作品全没了"（反馈里的严重 bug 就是他看到的形态）。
-                // 先把坏文件留档便于排查，再按磁盘重建条目——页数/标签这类订正信息会退回
-                // 最小集合，但**作品本身不会被误判为不存在**。
-                backupBrokenMeta()
+                // 库读不动 ≠ 书架空了：作品文件还在 works/ 里，按磁盘重建兜底
+                // （页数/标签退回最小集合，但作品本身不会被误判为不存在）。
                 rebuildFromDiskLocked()
             }
-            // 索引读成功但一条都没有、works/ 里却有作品：说明元数据曾被清空后重新保存过
-            // （旧版损坏处理的后果），此时 JSON 是合法的、不会走进 catch —— 必须在这里兜住。
+            // 3.7.116：首次升级（SQLite 为空、旧 library.json 还在）把旧索引全量搬进来，
+            // 迁移成功只改名留档，绝不删除用户数据。
+            if (entriesMap.isEmpty()) migrateLegacyJsonLocked(ctx)
+            // 库空但 works/ 里有作品（历史清空过元数据）→ 按文件名反推条目。
             if (entriesMap.isEmpty()) recoverOrphansLocked()
+        }
+    }
+
+    /** 把旧 meta/library.json 全量导入 SQLite；成功后改名留档，失败只留档不丢文件。 */
+    private fun migrateLegacyJsonLocked(ctx: Context): Boolean {
+        val f = metaFile(ctx)
+        if (!f.exists()) return false
+        val obj = try { JSONObject(f.readText()) }
+        catch (e: Exception) { backupBrokenMeta(); return false }
+        if (obj.optInt("v") != SCHEMA) { backupBrokenMeta(); return false }
+        try {
+            val es = mutableListOf<Entry>()
+            val arr = obj.optJSONArray("entries")
+            for (i in 0 until (arr?.length() ?: 0)) {
+                val e = entryFromJson(arr!!.getJSONObject(i))
+                if (e != null) es.add(e)
+            }
+            val ps = mutableListOf<PendingReading>()
+            val parr = obj.optJSONArray("pending")
+            for (i in 0 until (parr?.length() ?: 0)) {
+                val p = parr!!.getJSONObject(i)
+                val pr = PendingReading(p.optString("key"), p.optInt("page"),
+                    if (p.isNull("finished")) null else p.optBoolean("finished"), p.optLong("at"))
+                if (pr.key.isNotEmpty()) ps.add(pr)
+            }
+            entriesMap.clear(); pendingMap.clear()
+            for (e in es) entriesMap[e.key] = e
+            for (p in ps) pendingMap[p.key] = p
+            db?.replaceAll(entriesMap.values, pendingMap.values)
+            f.renameTo(File(f.parentFile, "library.json.migrated-" + System.currentTimeMillis()))
+            return true
+        } catch (e: Exception) {
+            backupBrokenMeta()
+            return false
         }
     }
 
@@ -224,33 +256,22 @@ object LibraryStore {
         }
     }
 
+    /** 3.7.116：整表替换走 SQLite 事务；写失败保留内存态，绝不留下半张书架。 */
     private fun persistLocked() {
-        val ctx = ctxRef ?: return
         try {
-            val dir = metaFile(ctx).parentFile!!
-            dir.mkdirs()
-            val obj = JSONObject().put("v", SCHEMA)
-            val earr = JSONArray()
-            for (e in entriesMap.values) earr.put(entryToJson(e))
-            obj.put("entries", earr)
-            val parr = JSONArray()
-            for (p in pendingMap.values) {
-                val po = JSONObject().put("key", p.key).put("page", p.page).put("at", p.at)
-                if (p.finished == null) po.put("finished", JSONObject.NULL) else po.put("finished", p.finished)
-                parr.put(po)
-            }
-            obj.put("pending", parr)
-            val tmp = File(dir, "library.json.tmp")
-            tmp.writeText(obj.toString())
-            val dst = metaFile(ctx)
-            // 原子替换：Linux/Android 上 renameTo 会覆盖目标。旧写法"先删后改名"在
-            // 改名失败（空间不足/被占用）时会让 library.json 直接消失 —— 用户看到
-            // 的就是"本地作品全没了"，与清缓存无关却能撞在一起。
-            if (!tmp.renameTo(dst)) {
-                tmp.copyTo(dst, overwrite = true)
-                tmp.delete()
-            }
+            db?.replaceAll(entriesMap.values, pendingMap.values)
         } catch (_: Exception) {
+        }
+    }
+
+    /** 3.7.116 本地模式搜索：作品/社团/画师/标签子串匹配，纯内存、不联网。 */
+    fun searchLocal(query: String): List<Entry> = lock.withLock {
+        val q = query.trim()
+        if (q.isEmpty()) return@withLock emptyList()
+        entriesMap.values.filter { e ->
+            e.work.contains(q, true) || e.group.contains(q, true) ||
+            e.circle.contains(q, true) || e.personals.any { it.contains(q, true) } ||
+            e.tags.any { (_, n) -> n.contains(q, true) }
         }
     }
 

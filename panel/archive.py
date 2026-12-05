@@ -265,14 +265,12 @@ def page_source(work, n):
     """作品第 n 页（0 起）。返回 (kind, payload, mime)：
       kind="file"  → payload 为磁盘路径（send_file 支持 Range，视频可拖进度条）
       kind="bytes" → payload 为字节
-    页面描述统一路由（P2-7）：{"p":...} 散图直读磁盘；{"z"/"r":...} 从压缩包读
-    （文件夹作品的嵌套压缩包页自此可读）。失败返回 (None, None, None)。"""
+    页面描述只有 {"z"/"r": 包路径, "n": 包内页名} —— 3.7.124 起文件夹作品下线，
+    散图分支（{"p":...} 直读磁盘）随之删除。失败返回 (None, None, None)。"""
     pages = work.get("page_files") or []
     if n < 0 or n >= len(pages):
         return None, None, None
     pg = pages[n]
-    if "p" in pg:                                   # 散图（文件夹作品）
-        return "file", pg["p"], mime_for(pg["p"])
     name = pg["n"]
     mime = mime_for(name)
     abspath = os.path.abspath(pg.get("z") or pg.get("r") or "")

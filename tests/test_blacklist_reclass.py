@@ -23,7 +23,9 @@ def lib_env(tmp_path, monkeypatch):
     monkeypatch.setitem(app.CFG, "root", str(root))
     monkeypatch.setitem(app.CFG, "token", "")
     monkeypatch.setitem(app.CFG, "dissolved_circles", [])
-    monkeypatch.setitem(app.CFG, "term_blacklist", [])
+    # 3.9.30：`[]` = 用户把黑名单删光了（合法状态），不再回落内置。
+    # 本文件要的是"出厂名单生效"，所以置 None（未播种）。
+    monkeypatch.setitem(app.CFG, "term_blacklist", None)
     app.state.index_loaded = False
     app.state.index = {"v": 2, "originals_hash": "", "works": {}}
     app.state.index_keys.clear()
@@ -46,8 +48,42 @@ def test_blacklist_builtin_terms(lib_env):
     assert not app._term_blacklisted("")
 
 
+def test_ai_generated_tag_is_not_a_circle(lib_env):
+    """`[AI Generated]` 是**标签**不是社团。
+
+    2026-10-31 实测：全库 92 部作品的 circle 被写成 `AI Generated`。清掉 DB 里的脏值
+    重扫只剩 1 部，可**面板一重启 92 部全部复原**——脏值留在索引缓存里被 sync_scan 写回；
+    更要紧的是 `ぱんこ` / `Koryax` / `Renbocloud` 这 7 部会自己长回来：它们的文件名只有
+    `[ぱんこ] 标题 [AI Generated]`，ぱんこ 只是画师，归一阶段便到后面的括号里找"已知社团"，
+    把这个标签填成了 circle，而"已知"的证据又正是那些脏行（自我强化）。
+    """
+    # ① 三种写法都在黑名单里（_term_blacklisted 是子串匹配，空格/下划线不会自动等价）
+    for t in ("AI Generated", "AIGenerated", "AI_Generated", "ai_generated"):
+        assert app._term_blacklisted(t), t
+
+    # ② 脏"作品实证"不得再把标签推成画师的主社团（自我强化的入口）
+    rows = [("ぱんこ", "AI Generated", 9), ("ぱんこ", "すみっこ", 1)]
+    assert app._pick_main_circles(rows) == {"ぱんこ": "すみっこ"}
+
+    # ③ 扫描层：只有标签的作品既不产生"AI Generated"社团，也不被塞进 circle
+    d = lib_env / "ぱんこ"
+    d.mkdir()
+    with zipfile.ZipFile(str(d / "[ぱんこ] 作品C [Chinese] [AI Generated].zip"), "w") as z:
+        z.writestr("01.jpg", JPG)
+    lib = app.get_library(force=True)
+    g = next(g for g in lib["groups"] if g["name"] == "ぱんこ")
+    w = next(w for w in g["works"] if "作品C" in w["name"])
+    assert w["circle"] == ""
+    assert all(x["name"] != "AI Generated" for x in lib["groups"])
+
+
 def test_blacklist_config_extend(lib_env, monkeypatch):
-    monkeypatch.setitem(app.CFG, "term_blacklist", ["某屏蔽词"])
+    """自定义词条与出厂种子一起生效。
+
+    3.9.30 起 config 是唯一真相：想"在内置基础上加一条"，就得把内置一起写上
+    （界面里改也是这样——块化编辑拿到的是完整列表，不是增量）。"""
+    monkeypatch.setitem(app.CFG, "term_blacklist",
+                        app._TERM_BLACKLIST_BUILTIN + ["某屏蔽词"])
     assert app._term_blacklisted("含某屏蔽词的词条")
     assert app._term_blacklisted("重嵌")       # 内置仍在
     assert not app._term_blacklisted("无关词条")
@@ -147,7 +183,7 @@ def test_blacklist_api_roundtrip(lib_env, monkeypatch):
 
 
 def test_unknown_circle_rename_reports_real_location(lib_env):
-    """改名后未识别出社团：**不移动文件**，而且提示必须写出它留在哪儿（3.6.174）。
+    """改名后未识别出社团：**不移动文件**，而且提示必须写出它留在哪儿。
 
     事故（2026-10-30 用户报障）：给作品改名，提示"保留在收件箱"，去收件箱却什么都没有。
     真相是 `_apply_rename` 从来不移动——作品一直在原社团目录里，只是文件名变了。

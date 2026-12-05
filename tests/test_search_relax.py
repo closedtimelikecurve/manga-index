@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""搜索宽松档回归（3.6.108）。
+"""搜索宽松档回归。
 
 用户报障：把「[社团 (画师)] 标题」整条粘进搜索栏返回 0 条，但只输裸标题就正常。
 根因不是长度、也不是限流：多关键词是 AND，**只要有一个词在库里一次都没出现就整体 0 条**，
@@ -84,7 +84,7 @@ def test_bare_title_still_works(lib_env):
     assert len(_search("标题R")["works"]) == 1
 
 
-# ---------- 3.6.109：忽略空白 ----------
+# ---------- 忽略空白 ----------
 
 def test_name_without_spaces_matches_spaced_library_name(lib_env):
     """用户原例：`[ずり屋(おやずり)]育ち盛りに…`（无空格）搜不到，删掉复合词条才行。
@@ -110,27 +110,4 @@ def test_blank_only_query_never_matches_everything(lib_env):
     assert j["works"] == [] and j["groups"] == []
 
 
-# ---------- 3.6.109：忽略空白 ----------
-
-def test_name_without_spaces_matches_spaced_library_name(lib_env):
-    """用户原例：`[ずり屋(おやずり)]育ち盛りに…`（无空格）搜不到，删掉复合词条才行。
-
-    库里这条的实际名字是 `[ずり屋 (おやずり)] 育ち盛りに…` —— 社团、画师、标题之间
-    各有空格。整串只有**一个**词（没有空格可分），要求连续出现 → 差一个空格就 0 条。
-    现在两边都抹掉空白再比。
-    """
-    j = _search("[社团R(画师R)]标题R")
-    assert len(j["works"]) == 1, j.get("works")
-    assert j["dropped"] == []
-
-
-def test_spaced_query_matches_too(lib_env):
-    """反过来（输入带空格、库里没有）也一样命中。"""
-    j = _search("[社团R (画师R)] 标题R")
-    assert len(j["works"]) == 1
-
-
-def test_blank_only_query_never_matches_everything(lib_env):
-    """纯空白/零宽字符：词全部被滤空，必须 0 条（`"" in hay` 恒为真，不能漏这个洞）。"""
-    j = _search("\u200b\u200d")
-    assert j["works"] == [] and j["groups"] == []
+# ---------- 忽略空白 ----------

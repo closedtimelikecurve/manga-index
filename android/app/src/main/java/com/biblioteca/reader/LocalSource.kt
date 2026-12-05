@@ -6,7 +6,9 @@ import coil.decode.ImageSource
 import coil.fetch.Fetcher
 import coil.fetch.SourceResult
 import coil.request.Options
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.zip.ZipFile
@@ -51,6 +53,9 @@ interface ReaderSource {
 
     /** 退出阅读器清理（本地视频缓存等） */
     fun cleanup() {}
+
+    /** 3.9.12：通知面板撒手这部作品的压缩包句柄（在线/外部库来源覆盖；本地来源不需要）。 */
+    fun releaseHandle() {}
 
     // ---- v3.0.1 音声作品（音频 + lrc 同步字幕）----
 
@@ -203,6 +208,14 @@ class RemoteSource(private val group: String, private val work: String) : Reader
             }
         } else {
             LibraryStore.addPendingReading(key, page, finished)
+        }
+    }
+
+    /** 3.9.12：退出阅读 → 撒手面板的压缩包句柄。不发这条，句柄就要等 LRU 被别的作品挤出去，
+     *  换源替换正好卡在那一步（Windows 上句柄会挡住改名）。 */
+    override fun releaseHandle() {
+        CoroutineScope(Dispatchers.IO).launch {
+            try { Api.readerClose(group, work, false) } catch (_: Exception) { }
         }
     }
 

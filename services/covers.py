@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""services/covers.py —— 区域封面覆盖（3.6.55 Stage7 从 app.py 抽出）。
+"""services/covers.py —— 区域封面覆盖（Stage7 从 app.py 抽出）。
 
 机制：社团 / 画师 / 原作 三个角色各有一个桶，存 (group, work) 坐标，
 渲染时按该作品首图动态取封面——首图删除自动跟随，作品删除则覆盖失效并回退派生封面。
@@ -10,46 +10,47 @@ import os
 import tempfile
 
 from common import ensure_dir
-from panel.host import h
 
 def _valid_cov(v):
     return isinstance(v, (list, tuple)) and len(v) == 2 and all(isinstance(x, str) for x in v)
 
 def _region_covers_load():
-    with h().REGION_COVERS_LOCK:
-        if h().state.region_covers is not None:
+    import app
+    with app.REGION_COVERS_LOCK:
+        if app.state.region_covers is not None:
             return
-        # 三个桶必须全部解析：3.6.19 起 original 分区（原作）也能设封面，
+        # 三个桶必须全部解析： original 分区（原作）也能设封面，
         # 漏掉 originals 会导致 APP 端设好的分区封面在面板重启后全部丢失（表现为"设了没用"）。
-        d = {bucket: {} for bucket in h()._COVER_BUCKETS.values()}
+        d = {bucket: {} for bucket in app._COVER_BUCKETS.values()}
         try:
-            with open(h().REGION_COVERS_FILE, "r", encoding="utf-8") as f:
+            with open(app.REGION_COVERS_FILE, "r", encoding="utf-8") as f:
                 data = json.load(f)
             if isinstance(data, dict):
-                for bucket in h()._COVER_BUCKETS.values():
+                for bucket in app._COVER_BUCKETS.values():
                     src = data.get(bucket)
                     if isinstance(src, dict):
                         d[bucket] = {k: v for k, v in src.items() if _valid_cov(v)}
         except Exception:
-            h().log.exception("读取区域封面配置失败（自定义封面可能丢失）")
-        h().state.region_covers = d
+            app.log.exception("读取区域封面配置失败（自定义封面可能丢失）")
+        app.state.region_covers = d
 
 def _region_covers_save():
-    with h().REGION_COVERS_LOCK:
-        d = h().state.region_covers
+    import app
+    with app.REGION_COVERS_LOCK:
+        d = app.state.region_covers
         if d is None:
             return
         # mkstemp 必须与 os.replace 目标同目录：跨盘 replace 在 Windows 直接
         # WinError 17（save_config 踩过同一个坑）。别再硬编码 APP_DIR。
         fd, tmp = tempfile.mkstemp(prefix="region_covers_", suffix=".json",
-                                   dir=ensure_dir(os.path.dirname(h().REGION_COVERS_FILE) or "."))
+                                   dir=ensure_dir(os.path.dirname(app.REGION_COVERS_FILE) or "."))
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 json.dump(d, f, ensure_ascii=False)
-            os.replace(tmp, h().REGION_COVERS_FILE)
+            os.replace(tmp, app.REGION_COVERS_FILE)
             tmp = None
         except Exception:
-            h().log.exception("写入区域封面配置失败（本次设置未保存）")
+            app.log.exception("写入区域封面配置失败（本次设置未保存）")
         finally:
             if tmp:
                 try:
@@ -59,18 +60,20 @@ def _region_covers_save():
 
 def _region_cover_get(scope, name):
     """返回 (group, work) 或 None。"""
+    import app
     _region_covers_load()
-    with h().REGION_COVERS_LOCK:
-        d = (h()._COVER_BUCKETS.get(scope) and h().state.region_covers.get(h()._COVER_BUCKETS[scope])) or {}
+    with app.REGION_COVERS_LOCK:
+        d = (app._COVER_BUCKETS.get(scope) and app.state.region_covers.get(app._COVER_BUCKETS[scope])) or {}
         v = d.get(name)
         return tuple(v) if _valid_cov(v) else None
 
 def _region_cover_set(scope, name, group, work):
     """group/work 均非空 → 设置；否则清除该区域覆盖。"""
+    import app
     _region_covers_load()
-    with h().REGION_COVERS_LOCK:
-        bucket = h()._COVER_BUCKETS.get(scope, "artists")
-        d = h().state.region_covers.setdefault(bucket, {})
+    with app.REGION_COVERS_LOCK:
+        bucket = app._COVER_BUCKETS.get(scope, "artists")
+        d = app.state.region_covers.setdefault(bucket, {})
         if group and work:
             d[name] = [group, work]
         else:
@@ -78,7 +81,7 @@ def _region_cover_set(scope, name, group, work):
     _region_covers_save()
 
 def _region_cover_migrate(scope, old, new, retarget=False, work_renames=None):
-    """区域改名 / 合并时的封面交接（3.6.31）。
+    """区域改名 / 合并时的封面交接。
 
     - **正名优先**：目标区域若已有自己的封面覆盖，合并后就由它说了算
       （"合并后的新区，其封面继承自正名社团"）；目标没有覆盖时，才把旧区域的
@@ -103,11 +106,12 @@ def _region_cover_migrate(scope, old, new, retarget=False, work_renames=None):
 
 def _resolve_region_cover(scope, name):
     """覆盖作品存在且有封面 → 返回 {group, work, mtime, pages}，否则 None（回退派生封面）。"""
+    import app
     cov = _region_cover_get(scope, name)
     if not cov:
         return None
     g, w = cov
-    wk = h().find_work(g, w)
+    wk = app.find_work(g, w)
     if not wk or not wk.get("cover"):
         return None
     return {"group": g, "work": w, "mtime": wk.get("mtime", 0.0), "pages": wk.get("pages", 0)}
@@ -123,7 +127,7 @@ def _apply_artist_cover(rec, name):
     return rec
 
 def _apply_original_cover(rec, name):
-    """3.6.19：原作分区封面覆盖（与画师同机制：按 (group, work) 存，跟随首图/作品删除）。"""
+    """原作分区封面覆盖（与画师同机制：按 (group, work) 存，跟随首图/作品删除）。"""
     ov = _resolve_region_cover("original", name)
     if ov:
         rec["cover_group"] = ov["group"]

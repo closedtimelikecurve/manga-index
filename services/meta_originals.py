@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""services/meta_originals.py —— 原作分区的读取与手动维护（3.6.84 从 meta_store 拆出）。
+"""services/meta_originals.py —— 原作分区的读取与手动维护（从 meta_store 拆出）。
 
 两段职责，同属"原作"这一条支线：
   * 读取：`originals_all` 把 work_tags(type=original) 聚合成前端卡片（作品数/封面/latest）；
@@ -39,7 +39,7 @@ def originals_all():
 
 
 def _original_zone_rows(c):
-    """三条聚合查询：分区作品行、最新入库、首次入库（全文见 3.6.42 的排序说明）。"""
+    """三条聚合查询：分区作品行、最新入库、首次入库（全文见 排序说明）。"""
     rows = c.execute(
         "SELECT t.name, w.key, w.size, w.group_name, w.name, w.mtime, w.pages"
         " FROM work_tags t JOIN works w ON w.key = t.key"
@@ -47,7 +47,7 @@ def _original_zone_rows(c):
     added_rows = c.execute(
         "SELECT t.name, MAX(w.added_at) FROM work_tags t"
         " JOIN works w ON w.key = t.key WHERE t.type = 'original' GROUP BY t.name").fetchall()
-    # 3.6.42：分区"首次出现时间" = 该分区最早一部作品的入库时刻。
+    # 分区"首次出现时间" = 该分区最早一部作品的入库时刻。
     # 排序里的「创建次序」用它，而不是 config 词条库位置——解析器产出的分区
     # （東方Project 81 部、五等分の花嫁…）根本不在词条库里，按位置排会集体沉底。
     first_rows = c.execute(
@@ -84,7 +84,7 @@ def _zone_payload(tname, counts, added, first, biggest):
 # 手动维护
 # ---------------------------------------------------------------
 def _loose(s):
-    """宽松归一：NFKC（全半角统一，3.6.38 #38）→ 去空白/下划线/连字符/斜杠
+    """宽松归一：NFKC（全半角统一，#38）→ 去空白/下划线/连字符/斜杠
     + 小写——原作名变体互认（Fate Grand Order / Fate_Grand_Order /
     Fate/GrandOrder → 同串；ぼっち・ざ・ろっく！/ぼっち・ざ・ろっく! → 同串）。"""
     s = unicodedata.normalize("NFKC", str(s or ""))
@@ -128,7 +128,7 @@ def originals_search(term, limit=2000):
 
 
 def resolve_work_key(gname, wname):
-    """把「展示群组名/作品名」解析成 works 表里的**真实 key**（3.6.41）。
+    """把「展示群组名/作品名」解析成 works 表里的**真实 key**。
 
     搜索/分区接口回传的 group 是 LIB 的展示群组名（可能是归一后的圈子名、或
     合作社团的交叉引用组），而 works.key 的 group 段是**归档目录名**——两者不总是
@@ -155,7 +155,7 @@ def resolve_work_key(gname, wname):
 
 
 def originals_add(term, keys):
-    """把词条作为原作标签写进指定作品（3.6.19 添加原作）。幂等，返回新写入行数。"""
+    """把词条作为原作标签写进指定作品（添加原作）。幂等，返回新写入行数。"""
     term = str(term or "").strip()
     keys = [str(k) for k in (keys or []) if str(k)]
     if not term or not keys:
@@ -172,7 +172,7 @@ def originals_add(term, keys):
 
 
 def originals_remove(term):
-    """移除某原作分区的全部标签行（3.6.19）。返回删除行数。"""
+    """移除某原作分区的全部标签行。返回删除行数。"""
     term = str(term or "").strip()
     if not term:
         return 0
@@ -185,8 +185,32 @@ def originals_remove(term):
     return before - after
 
 
+def originals_drop_works(term, keys):
+    """把**指定的几部**作品从某分区里摘掉，不动同分区的其它作品。返回删除行数。
+
+    与 `originals_remove`（整个分区连根删）分工不同：这里是"某几部不再属于这个分区"。
+    典型场景是「含水印」临时分区——换源换成干净包之后，那部作品的标签要跟着摘，
+    否则角标没了、作品还挂在分区里（3.9.16 报障）。
+    """
+    term = str(term or "").strip()
+    keys = [str(k) for k in (keys or []) if str(k)]
+    if not term or not keys:
+        return 0
+    n = 0
+    with meta._LOCK:
+        c = meta._connect()
+        sql = "SELECT count(*) FROM work_tags WHERE type='original' AND name=?"
+        before = c.execute(sql, (term,)).fetchone()[0]
+        for chunk in meta._in_chunks(keys):
+            c.executemany("DELETE FROM work_tags WHERE key=? AND type='original' AND name=?",
+                          [(k, term) for k in chunk])
+        n = before - c.execute(sql, (term,)).fetchone()[0]
+        c.commit()
+    return n
+
+
 def work_tags_rename(old, new, type_="original"):
-    """把某类标签整体改名（3.6.21 原作分区改名/合并）。
+    """把某类标签整体改名（原作分区改名/合并）。
 
     原作名不在文件名里、只活在 DB 标签 + config 词条库（与画师名相反：画师名编码在
     文件名括号里，改 DB 不改文件名会被下一轮扫描解析回来）——所以这里**只搬标签**，
@@ -224,7 +248,7 @@ def originals_stale_names(keep):
 
 
 def original_tags_all():
-    """全部 (key, name) original 标签对（3.6.38 #36：供 _do_scan 回填 LIB 用）。
+    """全部 (key, name) original 标签对（#36：供 _do_scan 回填 LIB 用）。
     手动「添加作品」写的标签只落 DB，LIB 的 work.tags 只有解析产出——
     不回填的话 /api/works?type=original 永远过滤不到手动添加的作品。"""
     with meta._LOCK:
@@ -234,7 +258,7 @@ def original_tags_all():
 
 
 def originals_merge(canonical, aliases):
-    """把别名分区的作品整体迁入正名分区（3.6.20 #26 别名合并）：
+    """把别名分区的作品整体迁入正名分区（#26 别名合并）：
     work_tags 的 original 标签批量改名。同一作品已带正名标签时
     （key,type,name 主键撞键）UPDATE OR REPLACE 删旧行去重，
     该作品最终只保留正名标签一行。返回处理的标签行数。

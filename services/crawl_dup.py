@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""services/crawl_dup.py —— 分区爬取里的「疑似重复」预判（3.7.61；3.7.62 收窄到分区）。
+"""services/crawl_dup.py —— 分区爬取里的「疑似重复」预判（收窄到分区）。
 
 **只跟当前分区内的作品比**（用户 2026-10-22 明确）：在画师分区搜就只比这位画师的，
 社团分区只比这个社团的，同人分区只比这个同人的——不扫全库。理由：
@@ -20,10 +20,9 @@
 """
 import time
 
-from common import crawl_log as log    # 3.6.156：services 层零 crawlers 顶层依赖
-from djc_parse import _norm_key    # 3.6.156：实现下沉 djc_parse
+from common import crawl_log as log    # services 层零 crawlers 顶层依赖
+from djc_parse import _norm_key    # 实现下沉 djc_parse
 
-from panel.host import h
 
 # 名称里没有信息量的标记：去掉后再比
 _NOISE = (
@@ -85,9 +84,10 @@ def _in_scope(kind, term_key, group, work):
 
 def _collect_rows(kind, term_key):
     """遍历文库，挑出属于该分区的作品（`_rows` 的实体部分）。"""
+    import app
     rows = []
     try:
-        lib = h().get_library()
+        lib = app.get_library()
     except Exception as e:                              # noqa: BLE001 —— 没索引就不提示
         log("[去重] 读文库失败，本次不判重复：%s" % str(e)[:60])
         return rows

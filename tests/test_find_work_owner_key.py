@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""3.6.13 find_work 按 key owner 兜底：修复画师页/续读/收藏打不开「目录名≠圈子名」的作品。
+"""find_work 按 key owner 兜底：修复画师页/续读/收藏打不开「目录名≠圈子名」的作品。
 
-背景（用户实测反馈）：3.6.12 起分组按**圈子名**归组，但作品 key 仍锚**真实目录**（_group）。
+背景（用户实测反馈）：分组按**圈子名**归组，但作品 key 仍锚**真实目录**（_group）。
 于是作品的展示群组名（circle，如 TOZAN_BU）可能≠其 key 的 owner（真实目录，如「富士やま」）。
 社团浏览页按圈子名寻址没问题；但**画师档案页 / 续读 / 收藏**是按作品 key 的 owner
 （works.group_name = 目录名）寻址的，find_work(富士やま, 作品名) 因没有名为「富士やま」的
@@ -43,7 +43,7 @@ def lib_env(tmp_path, monkeypatch):
     app.state.index_keys.clear()
     app.state.lib["data"] = None
     app.state.terms.update({"at": 0.0, "circles": {}, "authors": {}, "ac": {}, "main": {}})
-    # 3.6.13 新增的 owner 反查缓存：用例间必须清空，避免串味
+    # 新增的 owner 反查缓存：用例间必须清空，避免串味
     app.state.owner_index["src"] = None
     app.state.owner_index["map"] = {}
     yield root
@@ -73,7 +73,7 @@ def test_find_work_falls_back_to_key_owner(lib_env):
 
     # 主路径：社团浏览按圈子名寻址（不变）
     assert app.find_work("TOZAN_BU", wname) is not None
-    # 兜底（3.6.13 修复点）：画师页/续读/收藏按 key owner（目录名）寻址
+    # 兜底（修复点）：画师页/续读/收藏按 key owner（目录名）寻址
     w = app.find_work(owner, wname)
     assert w is not None, "按目录名（key owner）也应解析到作品"
     assert w["name"] == wname

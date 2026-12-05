@@ -87,7 +87,11 @@ sealed interface Screen {
     data object Aliases : Screen           // 3.6.11 原 Maintenance（维护收归面板本地，只留别名登记）
     data object Home : Screen
     data class Circle(val name: String) : Screen
-    data class Reader(val group: String, val work: String, val localKey: String? = null) : Screen
+    // 3.8.0 ext=true：外部库作品（/api/extlib 端点，无元数据行，不记阅读进度）
+    data class Reader(val group: String, val work: String, val localKey: String? = null,
+                      val ext: Boolean = false) : Screen
+    data object ExtLib : Screen                                  // 3.8.0 外部库：社团封面墙
+    data class ExtLibGroup(val name: String) : Screen            // 3.8.0 外部库：社团内作品封面墙
     data object Shelf : Screen
     data object Downloads : Screen          // 3.7.13 下载管理（并发队列）
     data object Resume : Screen
@@ -98,11 +102,18 @@ sealed interface Screen {
     data class Artist(val name: String) : Screen
     data object Import : Screen
     data object Crawl : Screen
-    data class Probe(val kind: String, val term: String, val site: String = "wnacg") : Screen   // 3.7.57 站点
+    data class Probe(val kind: String, val term: String, val site: String = "wnacg",   // 3.7.57 站点
+                     val rg: String = "", val rw: String = "",        // 3.9.1 换源替换：目标社团/作品
+                     // 3.9.14：只来看进度的（工具栏下载图标跳进来）——不摆搜索栏，
+                     // 用户是来看这一轮跑到哪一步，不是来搜新东西的
+                     val monitorOnly: Boolean = false) : Screen
     data class Info(val group: String, val work: String) : Screen
+    // 3.9.14：平铺选页（原「删除首页图片」升级为"勾任意几页一起删"）
+    data class PagePick(val group: String, val work: String) : Screen
     data object Lang : Screen               // 3.7.74 语言二级界面（原是抽屉内嵌区块）
     data object Theme : Screen              // 3.7.74 主题二级界面（配色/取色器/背景图库）
     data object ThemeGallery : Screen      // 3.7.76 图库三级界面（增删改查）
+    data object LocalGallery : Screen      // 3.7.126 本地图库（本地模式背景/横幅专用，离线可用）
 }
 
 /* 阅读器音量键翻页的跨层通道：ReaderScreen 进入时置 active 并挂回调，
@@ -139,6 +150,18 @@ object ReadingHub {
         }
     }
 
+    /** 3.7.117 本地模式：本地书架进度镜像。本地作品不上报服务端（见 LocalSource.reportProgress），
+     *  联网那份 states 里永远查不到它们 —— 不补这一份，本地模式的卡片就一个阅读角标都没有。 */
+    var localStates by androidx.compose.runtime.mutableStateOf<Map<String, Rd>>(emptyMap())
+        private set
+
+    /** 书架变化（阅读退出/下载完成/删除）后同步本地角标快照。 */
+    fun syncLocal(entries: List<LibraryStore.Entry>) {
+        localStates = entries.associate { it.key to Rd(it.lastPage, it.finished) }
+    }
+
+    fun localRdOf(key: String): Rd? = localStates[key]
+
     fun rdOf(group: String, work: String): Rd? = states["$group/$work"]
     fun isNew(group: String, work: String): Boolean = loaded && newKeys.contains("$group/$work")
     fun newCountInCircle(name: String): Int =
@@ -157,6 +180,11 @@ var sGroups by mutableStateOf<List<Api.Group>>(emptyList())
 var sWorks by mutableStateOf<List<Api.WorkHit>>(emptyList())
 var sAuthors by mutableStateOf<List<Api.TagItem>>(emptyList())
 
+/* ---- 3.7.142 一级三屏共用顶栏 ----
+   搜索栏搬出页内容后，"命中计数"由各屏自己算（它依赖该屏已加载的数据），顶栏只负责显示
+   当前 tab 的那一格。键 = TAB_LABELS 的 key（home/resume/favorites）。 */
+val level1Counters = androidx.compose.runtime.mutableStateMapOf<String, String>()
+
 // ---- 3.6.19「添加原作」（文件级：首页入口与 NavHost 刷新后跳转新分区共用） ----
 var addOriginalOpen by mutableStateOf(false)
 // 待移除确认的原作分区名（长按分区卡 → 确认框；null = 不显示）
@@ -166,3 +194,25 @@ var removeOriginalTarget by mutableStateOf<String?>(null)
 // 抽屉原先只属于首页（HomeScreen 内的局部 remember），续读/喜爱/本地书架三个一级页
 // 拿不到它，左滑手势更无处可唤。提升为文件级：任何界面（含 App 级手势）都能开关同一个抽屉。
 var appDrawerOpen by mutableStateOf(false)
+
+// ---- 3.7.116 本地模式（用户主动选择，跨重启保留）----
+// 唯一真源放在文件级：品牌卡滑动、底部胶囊、收件箱入口、离线提示、菜单守卫都要读它，
+// 逐层传参会把 HomeScreen → HomeBody → homeRecsSection 的签名全改一遍（且容易漏一处）。
+// 持久化落到 SharedPreferences 的 local_mode：AppState.init 读，品牌卡切换时写。
+var localMode by mutableStateOf(false)
+
+/** 3.7.116：品牌卡只发「要不要切模式」的意图，落盘与副作用统一交给 AppState.setLocalMode。
+ *  由 App() 注入，避免把 AppState 实例逐层传到首页表头里。 */
+var setLocalMode: ((Boolean) -> Unit)? = null
+
+/** 3.7.121：联网可达性（Compose 可观察，**唯一存储**）。`null` = 还没探活过。
+ *
+ *  3.7.116 起它本来是 `AppState.online` 自己的 `mutableStateOf`；提到文件级是因为顶部工具栏
+ *  （`HomeSearchBar` / `RegionSearchBar`）要显示断网图标，而那两处是深层组件、拿不到 AppState
+ *  实例，逐层传参又会污染四个页面的签名。`AppState.online` 现在是这同一字段的读写代理，
+ *  不存在两份状态。 */
+var appOnline by mutableStateOf<Boolean?>(null)
+
+/** 3.9.11：工具栏里的下载图标要能跳页，而工具栏（`RegionSearchBar` / `Level1TopBar`）
+ *  是深层组件、拿不到 AppState —— 与 [setLocalMode] 同一套注入方式，由 App() 注入。 */
+var appNav: ((Screen) -> Unit)? = null

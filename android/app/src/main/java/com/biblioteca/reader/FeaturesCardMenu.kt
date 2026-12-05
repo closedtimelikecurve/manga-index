@@ -137,10 +137,19 @@ private fun buildCardMenuItems(showInfo: Boolean, onInfo: () -> Unit,
                                onDelCover: (() -> Unit)?, onSetCover: (() -> Unit)?,
                                onDownload: (() -> Unit)?, onDownloadAll: (() -> Unit)?,
                                onRename: (() -> Unit)?, onDissolve: (() -> Unit)?,
-                               onRemoveZone: (() -> Unit)?, onDelete: (() -> Unit)?): List<MenuItem> =
+                               onRemoveZone: (() -> Unit)?, onImport: (() -> Unit)?,
+                               onRefetch: (() -> Unit)?, onNormalize: (() -> Unit)?,
+                               onDelete: (() -> Unit)?): List<MenuItem> =
     listOfNotNull(
         MenuItem(AppI18n.s("✏ 增补信息"), MENU_TXT, onInfo).takeIf { showInfo },
-        menuItem(AppI18n.s("🖼 删除首页图片"), MENU_WARN, onDelCover),
+        // 3.8.4：外部库卡片复用同一套菜单（「导入主库」是它唯一的额外动作）
+        menuItem(AppI18n.s("📥 导入主库"), MENU_OK, onImport),
+        // 3.9.0：图集质量差时换源重下并替换原包（只有外部库卡片给这一项）
+        menuItem(AppI18n.s("🔄 重新获取"), MENU_WARN, onRefetch),
+        // 3.9.34：外部库文件名一直来自下载站原始形态，给一个人工归位的入口
+        menuItem(AppI18n.s("🏷 规范化命名"), MENU_TXT, onNormalize),
+        // 3.9.14：只删首页 → 平铺选页勾任意几页（项名同步改，避免说成"只删首页"）
+        menuItem(AppI18n.s("🖼 删除页面…"), MENU_WARN, onDelCover),
         menuItem(AppI18n.s("🏞 设为封面"), MENU_OK, onSetCover),
         menuItem(AppI18n.s("⬇ 下载到本地"), MENU_OK, onDownload),
         menuItem(AppI18n.s("⬇ 下载全部"), MENU_OK, onDownloadAll),
@@ -215,6 +224,11 @@ fun CardActionPopup(card: IntRect, showInfo: Boolean,
                     // compact：卡片本身更小时菜单等比缩小（每日推荐卡 120dp 宽，比常规卡小小一圈）。
                     // 必须放在 onDelete **之前**：尾随 lambda 映射最后一个参数，onDelete 得留在末位。
                     compact: Boolean = false,
+                    // 3.8.4：外部库卡片用同一套菜单与手感，只多一项「导入主库」。
+                    // 必须排在 onDelete **之前**：onDelete 留末位供尾随 lambda 映射。
+                    onImport: (() -> Unit)? = null,
+                    onRefetch: (() -> Unit)? = null,
+                    onNormalize: (() -> Unit)? = null,
                     onDelete: (() -> Unit)? = null) {
     val density = LocalDensity.current
     val screenWpx = with(density) { LocalConfiguration.current.screenWidthDp.dp.toPx().toInt() }
@@ -224,7 +238,8 @@ fun CardActionPopup(card: IntRect, showInfo: Boolean,
     val sepPad = if (compact) 8.dp else 10.dp
     val corner = if (compact) 10.dp else 12.dp
     val items = buildCardMenuItems(showInfo, onInfo, onDelCover, onSetCover, onDownload,
-        onDownloadAll, onRename, onDissolve, onRemoveZone, onDelete)
+        onDownloadAll, onRename, onDissolve, onRemoveZone, onImport, onRefetch,
+        onNormalize, onDelete)
     val m = popupMetrics(card, compact, items.size, density, screenWpx)
     var origin by remember { mutableStateOf(IntOffset.Zero) }  // 覆盖层在根坐标中的原点（含安全边距）
     var shown by remember { mutableStateOf(false) }

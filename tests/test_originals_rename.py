@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""原作分区的改名/合并/别名链与全半角互通（3.6.83 从 test_originals_manual.py 拆出）。"""
+"""原作分区的改名/合并/别名链与全半角互通（从 test_originals_manual.py 拆出）。"""
 import json
 import os
 import sys
@@ -25,7 +25,7 @@ KEYC = "社团C/[社团C] 内置原作测试 (FateGrand Order)"
 
 
 def test_rename_builtin_zone_keeps_alias_and_does_not_revive(lib_env):
-    """3.6.28 报障回归：内置名单分区（config 词条库里没有、靠 djc_parse 内置
+    """报障回归：内置名单分区（config 词条库里没有、靠 djc_parse 内置
     词条解析产出）**真改名**（宽松串不同的新名）后，旧分区不得因内置词条
     重新产出而复活。修复 = 旧名会被解析器产出时自动留别名（DB 别名优先于名单）。"""
     _seed(lib_env)
@@ -51,7 +51,7 @@ def test_rename_builtin_zone_keeps_alias_and_does_not_revive(lib_env):
 
 
 def test_merge_builtin_zone_into_existing_does_not_revive(lib_env):
-    """3.6.28 报障回归（归并形态）：内置名分区改名到**既有分区**（宽松串不同）
+    """报障回归（归并形态）：内置名分区改名到**既有分区**（宽松串不同）
     → merged；重扫后旧分区不得复活、作品不丢标签。"""
     _seed(lib_env)
     _seed_fgo(lib_env)
@@ -73,7 +73,7 @@ def test_merge_builtin_zone_into_existing_does_not_revive(lib_env):
     assert _has_original(KEYC, "FGO") and not _has_original(KEYC, "FateGrand Order")
 
 
-# ---------- 3.6.36 #34：空原作分区 ----------
+# ---------- #34：空原作分区 ----------
 
 def test_api_originals_includes_empty_zones_from_config(lib_env):
     """config 词条库里用户显式添加、但库内暂无作品的分区也展示（0 部）；
@@ -113,7 +113,7 @@ def test_originals_add_rejects_empty_name(lib_env):
     assert r.status_code == 400
 
 
-# ---------- 3.6.36 #33：分区内手动添加作品 ----------
+# ---------- #33：分区内手动添加作品 ----------
 
 def test_originals_add_works_endpoint(lib_env):
     """add-works：把指定作品写进分区的 original 标签（分区不在词条库时顺带落名）。"""
@@ -139,11 +139,11 @@ def test_originals_add_works_rejects_bad_input(lib_env):
                        json={"zone": "X", "keys": []}).status_code == 400
 
 
-# ---------- 3.6.36 #33：分区内手动添加作品 ----------
+# ---------- #33：分区内手动添加作品 ----------
 
 
 def test_add_works_shows_up_in_zone_after_rescan(lib_env):
-    """3.6.38 #36：add-works 写的标签必须能在分区内看见。
+    """#36：add-works 写的标签必须能在分区内看见。
     复现过的真 bug：标签只落 DB，LIB 的 work.tags 只有解析产出，
     /api/works?type=original 过滤 LIB → force 重扫后分区仍 0 部。
     修法：_do_scan 里 _merge_manual_originals 把 DB 标签回填 LIB。"""
@@ -170,7 +170,7 @@ def test_add_works_shows_up_in_zone_after_rescan(lib_env):
     assert zmap.get("回填测试区") == len(keys)
 
 
-# ---------- 3.6.38 #38：全半角宽松归一与检索 ----------
+# ---------- #38：全半角宽松归一与检索 ----------
 
 def test_norm_and_loose_fullwidth_halfwidth():
     """全角 ！/半角 ! 在 _norm/_loose 下必须相等（ぼっち・ざ・ろっく！ 报障根因）。"""
@@ -217,12 +217,12 @@ def test_originals_add_fullwidth_halfwidth_zone(lib_env):
     assert "ぼっち・ざ・ろっく!" in names, f"全半角未归一，产出: {names}"
 
 
-# ---------- 3.6.38 收尾：_loose_term 同步 NFKC + 分区排序 ----------
+# ---------- 收尾：_loose_term 同步 NFKC + 分区排序 ----------
 
 def test_app_loose_term_matches_meta_loose():
     """app._loose_term 必须与 meta_store._loose **同规则**（含 NFKC）。
 
-    3.6.38 踩过：只给 meta_store._loose 加了 NFKC，漏了 app._loose_term ——
+    踩过：只给 meta_store._loose 加了 NFKC，漏了 app._loose_term ——
     识别（解析器走 _norm）能过，但 canon 归并与别名判定仍把全角/半角当两个分区。"""
     a, b = "ぼっち・ざ・ろっく！", "ぼっち・ざ・ろっく!"
     assert app._loose_term(a) == app._loose_term(b)
@@ -232,7 +232,7 @@ def test_app_loose_term_matches_meta_loose():
 
 
 def test_originals_sorted_newest_created_first(lib_env):
-    """3.6.38 #37：新建的分区置顶（按 config 词条库次序倒序）。
+    """#37：新建的分区置顶（按 config 词条库次序倒序）。
 
     用户报障：新创建的分区跑到列表底部——因为前端按 latest(最近入库)/作品数排序，
     而新建空分区 latest=0、works=0，怎么排都在最后。"""
@@ -247,7 +247,7 @@ def test_originals_sorted_newest_created_first(lib_env):
 
 
 def test_canon_original_prefers_existing_zone(lib_env, monkeypatch):
-    """3.6.39 #38：多个候选宽松相等时，优先归到**库里已存在的实际分区**。
+    """#38：多个候选宽松相等时，优先归到**库里已存在的实际分区**。
 
     用户原话："Fate／Grand Order 和 FateGrand Order 本身就是一个类别"。
     归一判断本来就是通的（全角/空格/斜杠一律相等），但"目标名"该选哪个很关键：
@@ -268,7 +268,7 @@ def test_canon_original_prefers_existing_zone(lib_env, monkeypatch):
 
 
 def test_alias_chain_survives_zone_rename(lib_env):
-    """3.6.39 报障预演：别名链 + 分区改名叠加，旧词条写法必须落进改名后的分区。
+    """报障预演：别名链 + 分区改名叠加，旧词条写法必须落进改名后的分区。
 
     用户场景：`ブルーアーカイブ → Blue Archive` 已登记；随后把 Blue Archive 分区
     改名为「蔚蓝档案」，再登记 `Blue Archive → 蔚蓝档案`。此时导入含
@@ -306,10 +306,10 @@ def test_alias_chain_survives_zone_rename(lib_env):
 
 
 def test_rescan_folds_stale_old_zone_tags(lib_env):
-    """3.6.41：改名残留的旧名 original 标签，重扫时必须折叠到正名。
+    """改名残留的旧名 original 标签，重扫时必须折叠到正名。
 
     用户报障"改名之后旧分区依旧复活"。真因不是复活，而是**旧标签从未被清**：
-    sync_scan 此前把所有既有 original 行当 manual 无条件放行（3.6.19 的保守做法），
+    sync_scan 此前把所有既有 original 行当 manual 无条件放行（的保守做法），
     于是 old 名（通常还在内置名单里）永远挂在列表里。真实库里实测
     Blue Archive 94 部 + 碧藍檔案 95 部并存——同一批作品挂了新旧两行。
     """
@@ -333,7 +333,7 @@ def test_rescan_folds_stale_old_zone_tags(lib_env):
 
 
 def test_add_works_reports_unmatched_and_is_visible_immediately(lib_env):
-    """3.6.41：手动添加作品——key 解析失败要如实报错（不写悬空标签），
+    """手动添加作品——key 解析失败要如实报错（不写悬空标签），
     且返回时立刻可查（改为同步 force 重扫；原来只 _lib_touch 异步，
     前端 onAdded 立刻刷新拿到旧缓存 → 用户以为"添加失败"）。"""
     _seed(lib_env)
@@ -358,7 +358,7 @@ def test_add_works_reports_unmatched_and_is_visible_immediately(lib_env):
 
 
 def test_rename_defaults_to_keeping_alias(lib_env):
-    """3.6.41：改名默认登记旧名为别名（旧写法重扫时不会复活旧分区）。"""
+    """改名默认登记旧名为别名（旧写法重扫时不会复活旧分区）。"""
     _seed(lib_env)
     # 显式挂旧名标签（_seed 文件名里的下划线写法不一定解析成内置的带空格规范名）
     meta_store.originals_add("Fate Grand Order", [KEY])
@@ -378,7 +378,7 @@ def test_rename_defaults_to_keeping_alias(lib_env):
 
 
 def test_originals_created_order_uses_first_seen(lib_env, monkeypatch):
-    """3.6.42 #45：创建次序按「分区首次出现时间」，不按 config 词条库位置。
+    """#45：创建次序按「分区首次出现时间」，不按 config 词条库位置。
 
     用户报障"创建次序逻辑明显有错误"：旧实现按 config 顺序倒序排，而**解析器产出的
     分区根本不在词条库里**（東方Project 81 部、五等分の花嫁…），cfg_index 一律 -1
@@ -410,7 +410,7 @@ def test_originals_created_order_uses_first_seen(lib_env, monkeypatch):
 
 
 def test_alias_page_canon_rename_keeps_old_canon_as_alias(lib_env):
-    """3.7.53 别名栏「✏ 改区名」的服务端契约：原作正名 = 原作分区名。
+    """别名栏「✏ 改区名」的服务端契约：原作正名 = 原作分区名。
 
     APP 别名页改名固定带 keep_alias=true 调 /api/originals/rename。期望：
     ① 分区名真的改掉、作品跟着走；② 旧正名立刻变成别名指向新正名；

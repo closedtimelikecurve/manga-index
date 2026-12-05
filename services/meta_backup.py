@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""services/meta_backup.py —— meta.db 的时间机器与全量导出（3.6.84 从 meta_store 拆出）。
+"""services/meta_backup.py —— meta.db 的时间机器与全量导出（从 meta_store 拆出）。
 
 为什么拆：`meta_store` 913 有效代码行 / 1235 物理行，已远超 400/800 预算（见
 docs/engineering-discipline.md §3）。这一簇（快照/保留策略/列表/恢复/导出）在
@@ -21,6 +21,11 @@ log = logging.getLogger(__name__)
 
 _SNAPSHOT_KEEP = 30          # 保留最近 30 份 + 每日首份
 _SNAPSHOT_MIN_INTERVAL = 60  # 非强制快照节流（秒）：批量操作（一键归档等）不刷屏
+# **硬约束**——backups/ 里快照文件的总字节不得超过这个数。
+# 单份约 12MB，150MB 实际只放得下 ~12 份，所以份数规则（30 + 每日首份）在真实体量下
+# 基本轮不到生效，字节约束才是真正起作用的那道闸。用户 2026-10-31 明确要求"目录总大小
+# 不得超过 150MB"——它曾经涨到 396MB（34 份 × 12MB + 20 个伴生残骸 + 2 个手工孤儿）。
+_SNAPSHOT_MAX_BYTES = 150 * 1024 * 1024
 
 
 def snapshot(note="", force=False):
@@ -63,26 +68,82 @@ def snapshot(note="", force=False):
 
 
 def _retention(c):
-    """保留最近 N 份 + 每日首份，超量连文件带记录一起清。"""
+    """快照保留：份数（最近 N + 每日首份）与**总字节（150MB 硬上限）**双重约束。
+
+    字节约束优先：份数规则算出的保留集一旦超限，从**最旧的**开始继续砍，至少留最新一份。
+    只裁 `meta_` 前缀的快照文件；用户手工放进 backups/ 的其它 `.db` 一概不碰（宁可让目录
+    超限可见，也不误删用户的东西）。删快照时连 `-wal`/`-shm` 一起删——只
+    `unlink` 主文件，留下了 20 个伴生残骸（0 字节 .db-wal + 32KB .db-shm）。
+    """
     try:
-        rows = c.execute("SELECT file FROM snapshots ORDER BY at DESC, id DESC").fetchall()
-        files = [r[0] for r in rows]
+        files = [r[0] for r in c.execute(
+            "SELECT file FROM snapshots ORDER BY at DESC, id DESC").fetchall()]
         keep = set(files[:_SNAPSHOT_KEEP])
         first_of_day = {}
         for f in reversed(files):                 # 旧 → 新：同日最早的那份留下
-            day = str(f)[5:13]                    # meta_YYYYMMDD…（文件名即时间戳）
-            first_of_day[day] = f
+            first_of_day[str(f)[5:13]] = f        # meta_YYYYMMDD…（文件名即时间戳）
         keep.update(first_of_day.values())
-        for f in files:
-            if f not in keep:
-                c.execute("DELETE FROM snapshots WHERE file=?", (f,))
-                try:
-                    os.unlink(os.path.join(meta.BACKUP_DIR, f))
-                except OSError:
-                    pass
+        _purge_snapshots(c, _shrink_to_budget(keep, files))
+        _sweep_orphans()
     except Exception:
         # 清理失败不该让本次快照失败，但"旧快照堆积"必须留痕
         log.warning("快照保留策略执行失败（旧快照可能无限堆积）：%s", traceback.format_exc())
+
+
+def _shrink_to_budget(keep, files):
+    """按总字节上限裁保留集：从最旧的丢起，至少留最新一份。"""
+    sizes = {f: _snapshot_size(f) for f in files}
+    total = sum(sizes.values())
+    out = set(keep)
+    for f in reversed(files):                     # 旧 → 新
+        if total <= _SNAPSHOT_MAX_BYTES or len(out) <= 1:
+            break
+        if f in out:
+            out.discard(f)
+            total -= sizes.get(f, 0)
+    return out
+
+
+def _snapshot_size(fname):
+    """单个快照的字节数（文件已不在 → 0，不参与预算）。"""
+    try:
+        return os.path.getsize(os.path.join(meta.BACKUP_DIR, str(fname)))
+    except OSError:
+        return 0
+
+
+def _purge_snapshots(c, keep):
+    """删掉不在保留集里的快照：表记录 + 主文件 + 伴生 -wal/-shm。"""
+    for (f,) in c.execute("SELECT file FROM snapshots").fetchall():
+        if f in keep:
+            continue
+        c.execute("DELETE FROM snapshots WHERE file=?", (f,))
+        _unlink_snapshot(f)
+
+
+def _unlink_snapshot(fname):
+    for suf in ("", "-wal", "-shm"):
+        try:
+            os.unlink(os.path.join(meta.BACKUP_DIR, str(fname) + suf))
+        except OSError:
+            continue
+
+
+def _sweep_orphans():
+    """清掉没有主文件的 -wal/-shm 残骸（历史版本只删主文件留下的）。"""
+    try:
+        names = os.listdir(meta.BACKUP_DIR)
+    except OSError:
+        return
+    for n in names:
+        if not (n.endswith(".db-wal") or n.endswith(".db-shm")):
+            continue
+        if os.path.exists(os.path.join(meta.BACKUP_DIR, n[:-4])):
+            continue
+        try:
+            os.unlink(os.path.join(meta.BACKUP_DIR, n))
+        except OSError:
+            continue
 
 
 def backup_list():
@@ -146,7 +207,7 @@ def export_json():
         c = meta._connect()
         tables = {}
         for t in ("works", "work_authors", "work_tags", "author_aliases", "artist_circles",
-                  "circles", "reading", "ratings", "collections", "collection_items", "meta_kv"):
+                  "circles", "reading", "ratings", "favorites", "meta_kv"):
             cols = [d[1] for d in c.execute("PRAGMA table_info(%s)" % t)]
             tables[t] = [dict(zip(cols, row)) for row in c.execute("SELECT * FROM %s" % t)]
         return {"exported_at": int(time.time()), "schema": 1, "tables": tables}

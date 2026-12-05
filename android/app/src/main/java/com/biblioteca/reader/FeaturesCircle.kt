@@ -68,7 +68,9 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.round
 import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -152,7 +154,7 @@ fun CircleScreen(name: String, works: List<Api.Work>?, error: String, gridState:
 /** 社团页页头（3.7.46 拆出）：返回箭头 + 社团名。 */
 @Composable
 private fun CircleTopRow(name: String, onBack: () -> Unit, onProbe: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(16.dp, 12.dp), verticalAlignment = Alignment.CenterVertically) {
+    AppTopBarShell {
         Text("←", color = Color(0xFFF2EEFA), fontSize = 20.sp,
             modifier = Modifier.clickable { onBack() }.padding(end = 10.dp))
         // 3.7.21 需求1：社团页标题去长按复制（长按无操作）；改名/解散/删除菜单在首页社团卡封面长按。
@@ -238,8 +240,8 @@ private fun CircleWorksGrid(works: List<Api.Work>, worksSort: String, worksAsc: 
                             onOpenArtist: (String) -> Unit, onOpenOriginal: (String) -> Unit) {
     // 3.7.69：排序键 mtime → addedAt（首次入库时间，删首图重写不推进；0 值兜底 mtime）
     val w = sortWorksList(works, worksSort, worksAsc,
-        { (if (it.addedAt > 0) it.addedAt else it.mtime) },
-        { it.size }, { it.name })
+        { addedSortKey(it.addedAt) },
+        { it.size }, { it.name }, { it.nameSortKey })
     LazyVerticalGrid(
         state = gridState,
         columns = GridCells.Adaptive(110.dp),
@@ -263,12 +265,7 @@ private fun CircleWorkCard(w: Api.Work, name: String, onOpen: (String) -> Unit,
                            onOpenOriginal: (String) -> Unit = {}) {
     var cardRect by remember { mutableStateOf(IntRect.Zero) }
     Column(Modifier
-        .onGloballyPositioned { p ->
-            cardRect = IntRect(
-                p.positionInRoot().x.toInt(), p.positionInRoot().y.toInt(),
-                (p.positionInRoot().x + p.size.width).toInt(),
-                (p.positionInRoot().y + p.size.height).toInt())
-        }
+        .onGloballyPositioned { p -> cardRect = IntRect(p.positionInRoot().round(), p.size) }
         .clip(RoundedCornerShape(10.dp))
         .background(Color(0xFF140F22))
         // 3.6.14：长按操作菜单只在封面区（下方 Box）唤出；
@@ -282,43 +279,45 @@ private fun CircleWorkCard(w: Api.Work, name: String, onOpen: (String) -> Unit,
             contentAlignment = Alignment.Center
         ) {
             if (w.hasCover) {
-                AsyncImage(
-                    model = Api.coverUrl(name, w.name),
-                    contentDescription = w.name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize())
+                AsyncImage(model = Api.coverUrl(name, w.name), contentDescription = w.name,
+                    contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             } else {
                 Text("📄", fontSize = 30.sp)
             }
-            ReadingBadges(name, w.name)   // 3.5.0 已读✓/读n/新 角标
+            ReadingBadges(name, w.name, w.wm)   // 3.5.0 已读✓/读n/新 角标 + 3.9.6 水印
         }
         Column(Modifier.padding(8.dp)) {
-            Text(w.name, color = Color(0xFFF2EEFA), fontSize = 11.sp, maxLines = 2,
+            // 3.7.137 统一规格：标题 12sp ≤2 行 + 一行标签滑轨（画师/原作）+ 末行（左页数/右爱心）——
+            // 此前末行插在标签行之前、标题 11sp、末尾还重复一行页数，全卡片里独一份的乱序
+            Text(w.name, color = Color(0xFFF2EEFA), fontSize = 12.sp, maxLines = 2,
                 overflow = TextOverflow.Ellipsis)
-            // 3.6.15 需求4：社团内作品显示合作画师标签（规则同画师页：显示全部合作者；
-            // 社团本身即页面主体，不再额外渲染社团标签）。点击进画师档案。
-            if (w.personals.isNotEmpty()) CircleWorkPersonals(w, onOpenArtist)
-            // 3.7.51：原作标签（任何分区都显示）
-            WorkOriginalsRow(w.originals, onOpenOriginal)
-            Text(if (w.pages > 0) AppI18n.sf("%1 页", w.pages) else "",
-                color = Color(0xFF9A8FB8), fontSize = 10.sp)
+            if (w.personals.isNotEmpty() || w.originals.isNotEmpty()) {
+                // 3.6.15 需求4：合作画师标签（规则同画师页：显示全部合作者；社团本身即
+                // 页面主体，不再额外渲染社团标签）。点击进画师档案；原作标签可点进分区。
+                Row(Modifier.padding(top = 3.dp).horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    CircleWorkPersonals(w, onOpenArtist)
+                    WorkOriginalsRow(w.originals, onOpenOriginal)
+                }
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(AppI18n.sf("%1 页", w.pages), color = Color(0xFF9A8FB8), fontSize = 10.sp,
+                    modifier = Modifier.weight(1f))
+                FavHeart("work", "$name/${w.name}", LocalContext.current)
+            }
         }
     }
 }
 
-/** 社团内作品卡的合作画师标签行（3.7.48 从 CircleWorkCard 抽出）。 */
+/** 社团内作品卡的合作画师 chip（3.7.137 抽出还行预算；3.7.48 原版本也是独立函数）。 */
 @Composable
 private fun CircleWorkPersonals(w: Api.Work, onOpenArtist: (String) -> Unit) {
-    Row(Modifier.padding(top = 3.dp)
-        .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        w.personals.forEach { a ->
-            Text("👤 " + a, color = ACCENT2, fontSize = 10.sp,
-                maxLines = 1,
-                modifier = Modifier.clip(RoundedCornerShape(999.dp))
-                    .background(Color(0x1AFFFFFF))
-                    .tagClickable(a) { onOpenArtist(a) }
-                    .padding(horizontal = 8.dp, vertical = 2.dp))
-        }
+    w.personals.forEach { a ->
+        Text("👤 " + a, color = ACCENT2, fontSize = 10.sp, maxLines = 1,
+            modifier = Modifier.clip(RoundedCornerShape(999.dp))
+                .background(Color(0x1AFFFFFF))
+                .tagClickable(a) { onOpenArtist(a) }
+                .padding(horizontal = 8.dp, vertical = 2.dp))
     }
 }

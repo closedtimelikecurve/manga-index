@@ -30,14 +30,18 @@ RUNTIME_PREFIX = ("_state/", "_logs/", "_cache/", "_inbox/", "backups/", "app_re
 _CACHE = {}
 
 RUNTIME_NAMES = {"config.json", "meta.db", "panel.log", "Index_error.log",
-                 "library_index.json", "region_covers.json", "crawl_state.json"}
+                 "library_index.json", "region_covers.json", "crawl_state.json",
+                 "console_prefs.json", "console_instances.json"}
+"""运行时生成、不入库的文件名。控制台那两个（`_state/console_prefs.json` 界面偏好、
+`_state/console_instances.json` 每实例启动参数）是 3.9.46 那轮加的：它们也按
+`_state/` 落地，但正文里有时只写文件名不带前缀，所以按名字豁免更稳。"""
 
 
 def _is_runtime(ref):
     if ref.startswith(RUNTIME_PREFIX):
         return True
     base = os.path.basename(ref)
-    # 3.6.150：爬虫清单改 ASCII 名（`待爬*.txt` → `pending_*.txt`），运行时名单随之更新
+    # 爬虫清单改 ASCII 名（`待爬*.txt` → `pending_*.txt`），运行时名单随之更新
     return base in RUNTIME_NAMES or base.startswith(("crawl_state", "pending_", "meta.db"))
 
 

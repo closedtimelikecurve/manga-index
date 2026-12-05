@@ -36,31 +36,6 @@ internal fun Api.builtinKinds(): List<String>? {
 }
 
 
-/** 3.7.110 内测模式：读服务端当前状态。老面板没有 safeCovers 字段 → false（不误开）。
- *
- *  3.7.111：服务端改按端返回——APP 的请求带 `X-Client: app`，拿到的就是**手机这一端**
- *  自己的值，网页那边的开关不再影响这里。 */
-internal fun Api.fetchSafeCovers(): Boolean {
-    val o = getJson("/api/config")
-    val on = o.optBoolean("safeCovers", false)
-    safeCovers = on
-    return on
-}
-
-
-/** 3.7.110 内测模式：切换并回写本地镜像。返回服务端确认后的值。
- *
- *  3.7.111：带 `safe_covers_scope=app`，**只切手机这一端**——不带 scope 会被服务端
- *  理解成"两端一起设"，那正是这次要修掉的行为。 */
-internal fun Api.setSafeCovers(on: Boolean): Boolean {
-    val o = postJson("/api/config", JSONObject().put("safe_covers", on)
-        .put("safe_covers_scope", "app"))
-    val now = o.optBoolean("safeCovers", on)
-    safeCovers = now
-    return now
-}
-
-
 /**
  * 爬虫状态。since >= 0 走增量日志（只回传新行），since < 0 走末尾 N 行。
  * kind 指定取哪个任务的日志（3.6.7 起三任务日志各自独立）。
@@ -111,6 +86,23 @@ internal fun Api.crawlRunningKinds(): Set<String> {
         if (j.optBoolean("running")) out.add(j.optString("kind"))
     }
     return out
+}
+
+/**
+ * 3.9.11：一次拿全「在跑几个 / 完成合计 / 失败合计」——工具栏下载图标每 2s 采样一次，
+ * 不能为了两个数字再去拉单个 job（那个响应带全部逐部卡片，几百 KB）。
+ * `?all=1` 的每个 job 本来就带 done/failed（网页浮标也是这么读的）。
+ */
+internal fun Api.crawlRunningSummary(): Triple<Int, Int, Int> {
+    val o = getJson("/api/crawl/job?all=1")
+    val arr = o.optJSONArray("jobs") ?: return Triple(0, 0, 0)
+    var n = 0; var d = 0; var f = 0
+    for (i in 0 until arr.length()) {
+        val j = arr.optJSONObject(i) ?: continue
+        if (!j.optBoolean("running")) continue
+        n++; d += j.optInt("done"); f += j.optInt("failed")
+    }
+    return Triple(n, d, f)
 }
 
 

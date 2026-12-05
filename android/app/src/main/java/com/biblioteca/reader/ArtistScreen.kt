@@ -119,7 +119,14 @@ private fun loadArtistPage(scope: kotlinx.coroutines.CoroutineScope, name: Strin
                            onBusy: (Boolean) -> Unit) {
     scope.launch {
         onBusy(true)
-        try { onLoaded(withContext(Dispatchers.IO) { Api.artistPage(name) }) }
+        try {
+            onLoaded(
+                // 3.7.117 本地模式：画师档案由本地条目投影（无别名 / 关注，只列作品与社团分布）。
+                if (localMode) withContext(Dispatchers.IO) {
+                    LocalLibrary.artistPage(LibraryStore.entries(), name)
+                        ?: throw ApiException(AppI18n.sf("本地没有画师「%1」的作品", name))
+                } else withContext(Dispatchers.IO) { Api.artistPage(name) })
+        }
         catch (e: Exception) { onError(e.message ?: e.toString()) }
         onBusy(false)
     }
@@ -133,7 +140,9 @@ private fun toggleFollow(scope: kotlinx.coroutines.CoroutineScope, ctx: android.
         onBusy(true)
         try {
             val msg = withContext(Dispatchers.IO) {
-                if (following) Api.unfollow(author) else Api.follow(author)
+                val m = Api.favSet("artist", author, !following)
+                FavoritesHub.loadAsync()
+                m
             }
             android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_SHORT).show()
             onDone()
@@ -164,12 +173,13 @@ private fun ArtistContent(error: String, d: Api.ArtistPage?, gridState: LazyGrid
 /** 画师页页头：返回 + 标题 + 忙碌指示（拉取/关注进行中）。 */
 @Composable
 private fun ArtistPageHeader(busy: Boolean, onBack: () -> Unit, onProbe: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(16.dp, 12.dp), verticalAlignment = Alignment.CenterVertically) {
+    AppTopBarShell {
         Text("←", color = Color(0xFFF2EEFA), fontSize = 20.sp,
             modifier = Modifier.clickable { onBack() }.padding(end = 10.dp))
         Text("👤 " + AppI18n.s("画师档案"), color = Color(0xFFF2EEFA), fontSize = 18.sp, modifier = Modifier.weight(1f))
         // 3.6.152：右上角「⛏ 联网获取」，与分区页「＋ 添加」同一规格（TopChip）
-        TopChip("⛏ " + AppI18n.s("联网获取"), onProbe)
+        // 3.7.117：本地模式不出网，这个入口不渲染。
+        if (!localMode) TopChip("⛏ " + AppI18n.s("联网获取"), onProbe)
         if (busy) CircularProgressIndicator(color = ACCENT2, strokeWidth = 2.dp,
             modifier = Modifier.size(16.dp).padding(start = 6.dp))
     }
@@ -199,7 +209,7 @@ private fun ArtistGrid(d: Api.ArtistPage, gridState: LazyGridState,
         // 3.7.69：排序键从 mtime 换成 addedAt（首次入库时间）——删首页图等重写操作会
         // 推进 mtime，作品错误顶到"最新"；added_at 修改不推进（0 值老数据兜底 mtime）
         items(sortWorksList(d.works, worksSort, worksAsc,
-            { (if (it.addedAt > 0) it.addedAt else it.mtime).toDouble() },
+            { addedSortKey(it.addedAt.toDouble()) },
             { it.size }, { it.work }),
             key = { it.key }) { w ->
             ArtistWorkCard(w, d.author, onOpenReader, onOpenCircle, onOpenArtist,
@@ -247,13 +257,15 @@ private fun ArtistHeaderCard(d: Api.ArtistPage, onOpenCircle: (String) -> Unit,
             Text("👤 " + d.author, color = Color(0xFFF2EEFA), fontSize = 18.sp,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f))
-            Text(if (d.isFollowing) "❤ " + AppI18n.s("已喜爱") else "🤍 " + AppI18n.s("喜爱"),
-                color = if (d.isFollowing) ACCENT2 else Color(0xFF9A8FB8),
-                fontSize = 13.sp,
-                modifier = Modifier.clip(RoundedCornerShape(999.dp))
-                    .background(if (d.isFollowing) ACCENT2.copy(alpha = 0x33 / 255f) else Color(0x1AFFFFFF))
-                    .clickable { onFollow(d.isFollowing) }
-                    .padding(horizontal = 14.dp, vertical = 7.dp))
+            if (!localMode) {   // 3.7.117：本地模式的关注写不出去，按钮不渲染
+                Text(if (d.isFollowing) "❤ " + AppI18n.s("已喜爱") else "🤍 " + AppI18n.s("喜爱"),
+                    color = if (d.isFollowing) ACCENT2 else Color(0xFF9A8FB8),
+                    fontSize = 13.sp,
+                    modifier = Modifier.clip(RoundedCornerShape(999.dp))
+                        .background(if (d.isFollowing) ACCENT2.copy(alpha = 0x33 / 255f) else Color(0x1AFFFFFF))
+                        .clickable { onFollow(d.isFollowing) }
+                        .padding(horizontal = 14.dp, vertical = 7.dp))
+            }
         }
         if (d.aliases.isNotEmpty()) {
             Text(AppI18n.s("别名：") + d.aliases.joinToString("、"), color = Color(0xFF9A8FB8),
@@ -317,8 +329,7 @@ private fun ArtistWorkCard(w: Api.ArtistWork, author: String,
         }
         .clip(RoundedCornerShape(10.dp))
         .background(Color(0xFF140F22))
-        // 3.6.14：长按操作菜单只在封面区（下方 Box）唤出；
-        // 3.7.21 需求1：文字区长按不再有选择/复制（根部 SelectionContainer 已撤）。
+        // 3.6.14/3.7.21：长按只在封面区唤出；文字区长按无选择/复制（根部 SelectionContainer 已撤）。
         .combinedClickable(
             onClick = { onOpenReader(w.group, w.work) })) {
         Box(Modifier.fillMaxWidth().aspectRatio(3f / 4f)
@@ -330,10 +341,11 @@ private fun ArtistWorkCard(w: Api.ArtistWork, author: String,
             AsyncImage(model = Api.coverUrl(w.group, w.work),
                 contentDescription = w.work, contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize())
+            WmBadge(w.wm)                  // 3.9.6：内页带站点水印
         }
         Column(Modifier.padding(8.dp)) {
-            Text(w.work, color = Color(0xFFF2EEFA), fontSize = 12.sp,
-                maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(w.work, color = Color(0xFFF2EEFA), fontSize = 12.sp, maxLines = 2,
+                overflow = TextOverflow.Ellipsis)
             // 3.6.14：画师标签 + 社团标签进卡片下方（点击跳转、长按直接复制名称）；
             // 社团名用归一的 circle（目录名≠圈子名时展示圈子名，与社团浏览一致）。
             ArtistWorkTags(w, author, onOpenCircle, onOpenArtist, onOpenOriginal)
@@ -342,6 +354,12 @@ private fun ArtistWorkCard(w: Api.ArtistWork, author: String,
                     .format(java.util.Date(w.addedAt * 1000))),
                     color = Color(0xFF6E6787), fontSize = 10.sp, maxLines = 1,
                     overflow = TextOverflow.Ellipsis)
+            }
+            // 3.7.134 统一规格：末行左页数/右爱心
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(AppI18n.sf("%1 页", w.pages), color = Color(0xFF9A8FB8), fontSize = 10.sp,
+                    modifier = Modifier.weight(1f))
+                FavHeart("work", "${w.group}/${w.work}", LocalContext.current)
             }
         }
     }
@@ -365,14 +383,14 @@ private fun ArtistWorkTags(w: Api.ArtistWork, author: String,
                 modifier = Modifier.clip(RoundedCornerShape(999.dp))
                     .background(Color(0x1AFFFFFF))
                     .tagClickable(a) { onOpenArtist(a) }   // 3.7.41：长按复制
-                    .padding(horizontal = 8.dp, vertical = 3.dp))
+                    .padding(horizontal = 8.dp, vertical = 2.dp))
         }
         Text("🏢 " + cname, color = Color(0xFF9A8FB8), fontSize = 10.sp,
             maxLines = 1,
             modifier = Modifier.clip(RoundedCornerShape(999.dp))
                 .background(Color(0x1AFFFFFF))
                 .tagClickable(cname) { onOpenCircle(cname) }   // 3.7.41：长按复制
-                .padding(horizontal = 8.dp, vertical = 3.dp))
+                .padding(horizontal = 8.dp, vertical = 2.dp))
         // 3.7.51：原作标签（任何分区都显示）
         WorkOriginalsRow(w.originals, onOpenOriginal)
     }

@@ -119,7 +119,7 @@ fun AudioPanel(source: ReaderSource, tracks: List<Api.AudioTrack>, modifier: Mod
     var dragFrac by remember { mutableStateOf<Float?>(null) }
 
     Column(modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-        .background(Color(0xF20E0B1B))
+        .background(Color(0x99060411))   // 3.7.123：与阅读器顶栏 / 底部滑轨统一为 60% 深色底
         .border(1.dp, ACCENT.copy(alpha = 0x44 / 255f), RoundedCornerShape(12.dp))
         .padding(horizontal = 14.dp, vertical = 8.dp)) {
         AudioLrcBand(err, uri != null, cur?.second, next?.second)

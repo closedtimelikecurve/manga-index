@@ -111,15 +111,22 @@ async function loadInfoForm() {
 function renderInfoForm(info) {
   hideEmpty(); hideGridEmpty();
   const group = state.infoGroup || '收件箱';   // i18n:data 真实社团名
+  // 2026-11-07 补信息与归档分离：收件箱内只规范化改名（归档走「确认入库」），文案随之分流
+  const inInbox = group === '收件箱';
   state.infoData = info;                        // 缓存解析结果，供模式切换时重渲染
   state.infoMode = state.infoMode || 'fields';  // 'fields' 逐字段 | 'title' 整标题
   const infoMode = state.infoMode;
+  // 文案分流走「变量先选边、t() 里只放字面量」的写法——i18n 缺口报表只认 t('字面量')，
+  // 三元写进 t() 参数会被当成未接线纯文案（i18n-gap 报告假阳性）。
+  const subTitle = infoMode === 'title'
+    ? (inInbox ? t('整标题模式：把完整标题整串粘进来，程序自动判定各部分词条、标准化后留在收件箱（归档请用「确认入库」）')
+               : t('整标题模式：把完整标题整串粘进来，程序自动判定各部分词条、标准化后按社团归档'))
+    : (inInbox ? t('填写词条（留空则沿用自动解析结果），点击“填写完成”后按词条重组规范文件名、留在收件箱（归档请用「确认入库」）')
+               : t('填写词条（留空则沿用自动解析结果），点击“填写完成”后自动生成规范文件名并归档'));
   $('#viewHead').innerHTML =
     '<button class="back" id="btnBack">← ' + esc(t('返回')) + '</button>' +
     '<h2><!-- @license lucide-static v0.462.0 - ISC --> <svg class="lucide lucide-pen-line" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" > <path d="M12 20h9" /> <path d="M16.376 3.622a1 1 0 0 1 3.002 3.002L7.368 18.635a2 2 0 0 1-.855.506l-2.872.838a.5.5 0 0 1-.62-.62l.838-2.872a2 2 0 0 1 .506-.854z" /> </svg> ' + esc(t('增补信息')) + ' · ' + esc(group) + '</h2>' +
-    '<span class="sub">' + (infoMode === 'title'
-      ? esc(t('整标题模式：把完整标题整串粘进来，程序自动判定各部分词条、标准化后按社团归档'))
-      : esc(t('填写词条（留空则沿用自动解析结果），点击“填写完成”后自动生成规范文件名并归档'))) + '</span>';
+    '<span class="sub">' + esc(subTitle) + '</span>';
   const grid = $('#grid');
   grid.className = 'grid grid-list';
   grid.innerHTML =
@@ -161,11 +168,12 @@ function renderInfoForm(info) {
       '<textarea id="if-fulltitle" rows="4" spellcheck="false"></textarea>' +
       '<div class="info-tip">' + esc(t('例：[社团 (画师)] 作品名 (C102) (同人) 【汉化组】')) + '<br>' +
       esc(t('程序会拆出社团 / 画师 / 展会 / 同人 / 汉化组 / 待定词条各段，标准化命名后')) +
-      '<b>' + esc(t('自动归档到解析出的社团')) + '</b>' +
-      esc(t('（识别不出社团则按规范名留在收件箱）；括号会自动纠错（嵌套 [[…]]、重复词条、空括号都会被收敛）。')) + '</div>');
+      '<b>' + esc(inInbox ? t('留在收件箱') : t('自动归档到解析出的社团')) + '</b>' +
+      esc(inInbox ? t('（归档请用「确认入库」）；括号会自动纠错（嵌套 [[…]]、重复词条、空括号都会被收敛）。')
+                  : t('（识别不出社团则按规范名留在收件箱）；括号会自动纠错（嵌套 [[…]]、重复词条、空括号都会被收敛）。')) + '</div>');
     $('#if-fulltitle').value = info.base || info.file || '';
     $('#if-fulltitle').focus();
-    $('#btnInfoSave').textContent = t('解析并归档');
+    $('#btnInfoSave').textContent = inInbox ? t('填写完成') : t('解析并归档');
   }
   $('#modeFields').addEventListener('click', () => {
     state.infoMode = 'fields'; renderInfoForm(state.infoData || info);
@@ -185,7 +193,7 @@ function renderInfoForm(info) {
         });
         showToast(d.message);
         location.hash = state.infoReturn || '#/';
-      } catch (e) { showToast(tf('%1失败：%2', t('归档'), e.message)); }
+      } catch (e) { showToast(tf('%1失败：%2', inInbox ? t('保存') : t('归档'), e.message)); }
       return;
     }
     const fields = {

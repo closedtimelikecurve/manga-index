@@ -36,7 +36,7 @@ def latest_backup():
 def main(argv):
     """入口：定位备份 → 清测试残留 → 导回三张派生表 → 重建 FTS → 校验。
 
-    3.7.43 结构：三个步骤各自独立（`_clean_pytest_junk` / `_import_rows` /
+    结构：三个步骤各自独立（`_clean_pytest_junk` / `_import_rows` /
     `_rebuild_fts`），main 只做编排（原 56 行）。
     """
     bak = argv[1] if len(argv) > 1 else latest_backup()

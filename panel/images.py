@@ -121,7 +121,7 @@ def client_wants_low():
         return False
     if forced in ("low", "small", "1", "true"):
         return True
-    # 3.6.148：反代（Tailscale serve）后面 remote_addr 恒是 127.0.0.1，
+    # 反代（Tailscale serve）后面 remote_addr 恒是 127.0.0.1，
     # 直接拿它判会永远走"本机直连很快"分支 → 手机经中继时也发原图，低带宽优化失效。
     ip = real_client(request.remote_addr, request.headers.get("X-Forwarded-For"))
     if not _is_tailnet_ip(ip):
@@ -154,7 +154,7 @@ def lowres_image(data, src_name, seed):
     返回 (bytes, mime) 或 None（未装 Pillow / 转码失败 / 没必要转 → 调用方给原图）。
     结果按 seed（源路径+mtime+页名）落盘缓存，重复观看不再重复转码。
 
-    3.6.71 结构：动图 `_lowres_animated`、静图 `_lowres_still`（cc 20→5）。
+    结构：动图 `_lowres_animated`、静图 `_lowres_still`（cc 20→5）。
     """
     if not PIL_OK or not data:
         return None
@@ -357,7 +357,7 @@ def cover_payload(work):
                      直接 send_file，不再把动图原图塞进内存 LRU —— P2-3）
     失败返回 (None, None, None)。
 
-    3.6.71 结构：内存/磁盘缓存命中、源图读取、缩略编码各自成函数（cc 22→4）。
+    结构：内存/磁盘缓存命中、源图读取、缩略编码各自成函数（cc 22→4）。
     """
     cover = work.get("cover")
     if not cover:
@@ -368,7 +368,7 @@ def cover_payload(work):
         return "bytes", hit[0], hit[1]
 
     kind = cover[0]
-    src_name = cover[2] if kind != "file" else os.path.basename(cover[1])
+    src_name = cover[2]        # 3.7.124：封面源只剩 zip / rar（文件夹作品已下线）
     dkey = _thumb_disk_key(cover)
     # 1) 磁盘缓存：`键.jpg` = 静态缩略图（进内存 LRU）；`键_anim.ext` = 动图原字节（只走磁盘）
     cached = _cover_disk_hit(key, dkey, src_name)
@@ -379,7 +379,7 @@ def cover_payload(work):
     if not data:
         return None, None, None
     # 3) 缩略：静图 → JPEG 缩略图；动图 → 保持原字节（不进内存 LRU）
-    return _cover_encode(key, dkey, src_name, kind, cover, data)
+    return _cover_encode(key, dkey, src_name, data)
 
 
 def _cover_cache_get(key):
@@ -413,11 +413,9 @@ def _cover_disk_hit(key, dkey, src_name):
 
 
 def _cover_source_bytes(kind, cover):
-    """读源图字节：文件源直接读，压缩包源走句柄池；读不了返回 None（调用方按 404 处理）。"""
+    """读源图字节：压缩包源走句柄池；读不了返回 None（调用方按 404 处理）。
+    3.7.124 起封面源只剩 zip / rar（文件夹作品已下线，原来的 "file" 直读分支删除）。"""
     try:
-        if kind == "file":
-            with open(cover[1], "rb") as f:
-                return f.read()
         if kind == "zip":
             return _archive_read(os.path.abspath(cover[1]), cover[2])
         if kind == "rar" and RAR_AVAILABLE:
@@ -427,7 +425,7 @@ def _cover_source_bytes(kind, cover):
     return None
 
 
-def _cover_encode(key, dkey, src_name, kind, cover, data):
+def _cover_encode(key, dkey, src_name, data):
     """缩略编码：静图 → JPEG（写磁盘 + 内存）；动图 → 保持原字节。"""
     data, m2 = make_thumbnail(data)
     if m2 == "image/jpeg":
@@ -439,9 +437,6 @@ def _cover_encode(key, dkey, src_name, kind, cover, data):
     # 动图（或 PIL 不可用/解码失败）：mime 按源扩展名
     mime = mime_for(src_name)
     src_ext = os.path.splitext(src_name)[1].lower()
-    if kind == "file":
-        # 文件源：本就在磁盘上，直接发原文件
-        return "file", cover[1], mime
     if dkey and src_ext and src_ext not in (".jpg", ".jpeg"):
         # 压缩包源：写 _anim 磁盘缓存后直接发文件（重复请求免解压、不占内存）。
         # .jpg/.jpeg 源走到这里意味着解码失败，原字节不可复用，不落盘。

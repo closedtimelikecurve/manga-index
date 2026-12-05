@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""migrations/base.py —— 整理脚本的共享常量、路径与工具函数（3.6.78 从 migrate.py 拆出）。
+"""migrations/base.py —— 整理脚本的共享常量、路径与工具函数（从 migrate.py 拆出）。
 
 **APP_DIR 必须是 `<文库根>/_app`**（不是 `_app/migrations`）：默认文库根 = APP_DIR 的上级目录。
 写错一层就会把程序目录当文库根去整理——这是本文件最危险的一行，改动前先跑

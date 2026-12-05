@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""网页端「语言 / 主题二级界面 + 主题图库」守卫（面板 3.6.116）。
+"""网页端「语言 / 主题二级界面 + 主题图库」守卫（面板 ）。
 
 用户要求：语言、主题两个新模块不再挤在抽屉里，各自独立成一个二级界面（`#/lang`、`#/theme`）；
 主题背景图要有**本机图库**（图存服务端 `_state/theme_gallery/`，可浏览 / 选用 / 添加 / 删除）。
@@ -114,7 +114,7 @@ def test_web_secondary_pages_return_to_origin():
 
 
 def test_web_alias_per_canon_add_and_rename():
-    """3.6.127（对齐 APP）：每个正名下方有「＋ 添加别名」胶囊，同人正名可「✏ 改区名」。"""
+    """（对齐 APP）：每个正名下方有「＋ 添加别名」胶囊，同人正名可「✏ 改区名」。"""
     alias = _js("alias")
     assert "data-add=" in alias and "alias-plus" in alias, "正名下方没有快捷添加胶囊"
     assert "aliasPage.add === canon" in alias, "点 ＋ 没有就地展开表单"
@@ -159,11 +159,14 @@ def test_web_hero_image_refreshes_after_select():
 
 
 def test_web_maintenance_dialogs_are_exclusive():
-    """用户需求③：维护菜单的两个弹窗会互相叠加，且抽屉不收起（压在弹窗上面）。"""
+    """用户需求③：维护菜单的两个弹窗会互相叠加，且抽屉不收起（压在弹窗上面）。
+
+    3.9.30：黑名单编辑器拆到 `blacklist_terms.js`（三份名单块化），`blBusy` 跟着搬走，
+    所以防连点要在两个入口各自的文件里各查一次。"""
     panel = _js("panel")
     assert "function closeAllModals" in panel, "缺少浮层统一关闭"
     assert "drawerClose();" in panel, "点维护时抽屉没有自动收起"
-    assert "if (blBusy) return;" in panel and "if (bkBusy) return;" in panel, \
+    assert "if (blBusy) return;" in _js("blacklist_terms") and "if (bkBusy) return;" in panel, \
         "两个入口没有防连点互斥（会叠出两个弹窗）"
 
 def test_web_black_background_is_really_black():

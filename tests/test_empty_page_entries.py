@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""3.6.31「空条目不是有效页」回归测试。
+"""「空条目不是有效页」回归测试。
 
 报障：作品「[アオヒモファミリア (あおひも)] クラスメイトにノリで中出しすなーっ! 2
 【白杨汉化组】 [DL版]」出现部分页加载失效。
@@ -113,15 +113,3 @@ def test_all_pages_empty_no_cover(lib_env):
 
 # ---------- 文件夹型作品：同口径 ----------
 
-def test_folder_work_skips_empty_image_files(lib_env):
-    circ = lib_env / "社团A"
-    work = circ / "[社团A] 散页作品"
-    work.mkdir(parents=True)
-    (work / "001.jpg").write_bytes(JPG + b"1")
-    (work / "002.jpg").write_bytes(b"")          # 0 字节：不是有效页
-    (work / "003.jpg").write_bytes(JPG + b"3")
-    lib = app.get_library(force=True)
-    g = next(g for g in lib["groups"] if g["name"] == "社团A")
-    w = g["works"][0]
-    assert w["pages"] == 2
-    assert os.path.basename(w["cover"][1]) == "001.jpg"

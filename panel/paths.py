@@ -11,6 +11,7 @@ root 路径。app.py 以 `from panel.paths import (...)` 再导出，保持 `app
 import hashlib
 import os
 import re
+import unicodedata
 import zipfile
 
 from common import CFG
@@ -28,8 +29,47 @@ MAX_DEPTH = 6
 
 
 def natural_key(s):
-    """自然排序：1.jpg < 2.jpg < 10.jpg"""
-    return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", s)]
+    """自然排序：1.jpg < 2.jpg < 10.jpg
+
+    3.8.2：先 NFKC 归一，否则 `"①".isdigit()` 为真而 `int("①")` 抛
+    `ValueError: invalid literal for int() with base 10: '①'`——同人志文件名里
+    ① ② ③ 极常见，这一路会直接把整次扫描打断。归一后 `①` 变 `"1"`，
+    既不再抛错，也与 `sort_name`（同一个 NFKC 口径）同序。
+    """
+    s = unicodedata.normalize("NFKC", str(s or "")).lower()
+    return [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", s)]
+
+
+# 数字段补零宽度：小于 10^12 的整数，按字符串比较与按数值比较同序。
+SORT_NUM_WIDTH = 12
+
+
+def sort_name(s):
+    """网页与 APP 共用的**名称排序键**（服务端把它序列化成 `sortName` 字段）。
+
+    为什么不是直接比名字：服务端 `natural_key` 是"列表 + 数字段转 int"，网页用
+    `localeCompare('zh-Hans-CN')`（拼音，随 ICU 版本变），APP 用 `String.compareTo`
+    （UTF-16 码位）——三套口径，同一批并列时间戳的作品在两端排出不同顺序，这正是
+    历史报障"排序总是出错"的一半来源。这里把名字压成**一个纯字符串**，只要两端都做
+    "按码位比字符串"，结果就必然一致：
+
+    1. `NFKC` 归一：全角/半角、兼容汉字统一（`Ａ` → `A`，`①` → `1`）；
+    2. `lower()`（不用 casefold：`ß` 在 casefold 下变 `ss`，与 JS `toLowerCase()`、
+       Kotlin `lowercase()` 不一致，两端又会分叉）；
+    3. 数字段补零到 12 位：`2` → `000000000002` < `000000000010`，字符串序 == 自然序。
+
+    并列（两个名字归一后相同）由调用方再按原名兜底，服务端 `sort_groups` 里就是这个顺序。
+    码位序在 BMP 之外（emoji、扩展 B 区汉字）与 UTF-16 代理对序不同，这类名字极少，
+    且每一端内部的相对顺序仍然自洽（同一端内一致），不影响可用性。
+    """
+    if not s:
+        return ""
+    out = []
+    for t in re.split(r"(\d+)", unicodedata.normalize("NFKC", str(s)).lower()):
+        if not t:
+            continue
+        out.append(t.zfill(SORT_NUM_WIDTH) if t.isdigit() else t)
+    return "".join(out)
 
 
 def media_kind(name):
@@ -48,48 +88,10 @@ def is_image_name(name):
     return os.path.splitext(name)[1].lower() in IMAGE_EXTS
 
 
-def scan_images_and_archives(path, depth=0):
-    """递归收集目录下的媒体页与压缩包，返回 [(相对名, 绝对路径), ...]（已自然排序）。
-    媒体页 = 图片(jpg/png/webp…) + 动态/动画(webm 等)。"""
-    images, archives = [], []
-    if depth > MAX_DEPTH:
-        return images, archives
-    try:
-        with os.scandir(path) as it:
-            entries = sorted(it, key=lambda e: natural_key(e.name))
-    except OSError:
-        return images, archives
-    for e in entries:
-        try:
-            if e.is_dir(follow_symlinks=False):
-                si, sa = scan_images_and_archives(e.path, depth + 1)
-                images.extend(si)
-                archives.extend(sa)
-            elif e.is_file(follow_symlinks=False):
-                ext = os.path.splitext(e.name)[1].lower()
-                # 与 list_zip_images 同口径：0 字节文件不是有效页（见 3.6.31）
-                if ext in PAGE_EXTS and _entry_size(e) > 0:
-                    images.append((e.name, e.path))
-                elif ext in ARCHIVE_EXTS:
-                    archives.append((e.name, e.path))
-        except OSError:
-            continue
-    return images, archives
-
-
-def _entry_size(e):
-    """scandir 条目体积；取不到按 0（当作空文件）处理。Windows 上 DirEntry
-    已自带 stat 缓存，这里几乎零开销。"""
-    try:
-        return e.stat(follow_symlinks=False).st_size
-    except OSError:
-        return 0
-
-
 def list_zip_images(zpath):
     """压缩包内全部媒体页名（图片 + webm 等），已自然排序。
 
-    3.6.31：过滤 **0 字节条目**。zip 里可能存在同名的占位/损坏空条目（某些转录包
+    过滤 **0 字节条目**。zip 里可能存在同名的占位/损坏空条目（某些转录包
     把缺失页写成 0 字节的 0005.webp）——此前只按扩展名过滤，这些空条目被当成有效页
     计入页数，阅读器翻到它们读不出内容（用户报「部分页加载失效」）；若首页恰是空条目，
     封面也会取到一张根本读不出来的图。空文件不是页，应当排除。"""
@@ -121,19 +123,12 @@ def list_rar_images(rpath):
         return []
 
 
-def work_mtime(images, archives, path):
-    """作品修改时间：取内部所有图片/压缩包的最大 mtime（文件夹作品），压缩包作品取文件 mtime。"""
-    ts = []
-    for _rel, p in list(images) + list(archives):
-        try:
-            ts.append(os.path.getmtime(p))
-        except OSError:
-            pass
+def work_mtime(path):
+    """作品修改时间：压缩包的 mtime（3.7.124 起只剩压缩包，原先还取文件夹内最大 mtime）。"""
     try:
-        ts.append(os.path.getmtime(path))
+        return os.path.getmtime(path)
     except OSError:
-        pass
-    return max(ts) if ts else 0.0
+        return 0.0
 
 
 def _archive_page_entries(apath):
@@ -150,8 +145,8 @@ def _archive_page_entries(apath):
 
 
 def page_media_name(pg):
-    """页面描述 → 媒体文件名（判断 image/video 类型用）。"""
-    return pg["n"] if "n" in pg else pg["p"]
+    """页面描述 → 媒体文件名。3.7.124 起页面描述只有 {"z"/"r": 包路径, "n": 包内页名}。"""
+    return pg["n"]
 
 
 def mime_for(name):
@@ -221,24 +216,11 @@ def _is_part_name(name):
     return low.endswith(".part") or low.endswith(".part.src")
 
 
-def _cached_size(kind, path, page_files):
-    """缓存命中时补算作品大小（3.6.166）：压缩包直接 stat；文件夹按已缓存的页面路径求和。
+def _cached_size(path):
+    """作品体积：压缩包直接 stat（3.7.124 起只剩压缩包，原先前先按 kind 分叉）。
 
-    不去重开压缩包/重新遍历目录——`page_files` 就是上次枚举的结果，路径都在里面，
-    只需 stat。它只对**旧索引**（没有 size 字段）跑一次，补完即落盘。"""
-    if kind == "archive":
-        try:
-            return os.stat(path).st_size
-        except OSError:
-            return 0
-    total, seen = 0, set()
-    for p in page_files:
-        f = p.get("p") or p.get("z") or p.get("r")
-        if not f or f in seen:
-            continue
-        seen.add(f)
-        try:
-            total += os.path.getsize(f)
-        except OSError:
-            pass
-    return total
+    只对**旧索引**（没有 size 字段）跑一次，补完即落盘，不重开压缩包。"""
+    try:
+        return os.stat(path).st_size
+    except OSError:
+        return 0

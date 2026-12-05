@@ -51,6 +51,12 @@ function probeUpdateHash() {
   qp.set('kind', probe.kind);
   if (probe.term) qp.set('term', probe.term);
   qp.set('site', probe.site);
+  // 3.9.1：替换目标必须写在 hash 里 —— 否则切站点/重搜时 replaceState 会把它抹掉，
+  // 页面变成"普通爬取"，勾选下载就落到收件箱而不是替换原包。
+  if (probe.replace) {
+    qp.set('rg', probe.replace.group);
+    qp.set('rw', probe.replace.work);
+  }
   const next = '#/probe?' + qp.toString();
   if (location.hash !== next) history.replaceState(null, '', next);
 }

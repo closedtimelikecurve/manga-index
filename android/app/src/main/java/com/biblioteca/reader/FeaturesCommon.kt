@@ -74,12 +74,28 @@ fun Modifier.tagCopy(text: String): Modifier = tagClickable(text) {}
  *   asc = true → 由旧到新 / 由小到大 / A→Z；asc = false → 由新到旧 / 由大到小 / Z→A（默认）。
  * 箭头固定朝下（用户要求），只有文字随方向变。
  */
+/**
+ * 入库时间排序键（3.8.1）：**只认 addedAt**，缺键一律当 0（沉底），不再回退 mtime。
+ *
+ * 旧代码是 `if (addedAt > 0) addedAt else mtime`——网页那份却是 `added_at || 0`（沉底），
+ * 同一部缺键的作品在网页垫底、在 APP 按 mtime 插在中间，用户看到的就是"排序又乱了"。
+ * 真因在服务端：`added_at` 会被写成 0（收件箱占位行 / 首建回填两端都读不到），
+ * 已在 services/db_sync._repair_missing_added_at 里按 mtime 回填并标记来源，
+ * 所以客户端不再需要第二套兜底——兜底只会在两端分叉。
+ */
+internal fun addedSortKey(addedAt: Double): Double =
+    if (addedAt.isFinite() && addedAt > 0) addedAt else 0.0
+
 fun <T> sortWorksList(items: List<T>, mode: String, asc: Boolean,
                       timeOf: (T) -> Double, sizeOf: (T) -> Long,
-                      nameOf: (T) -> String): List<T> {
+                      nameOf: (T) -> String,
+                      keyOf: ((T) -> String)? = null): List<T> {
+    // 3.8.1：名称档与补位都用服务端 sortName（`keyOf`），缺省时按 SortName.of 本地重算。
+    // 不再直接比 name：那样是 UTF-16 码位，与网页的拼音 localeCompare 分叉。
+    val nameKey: (T) -> String = keyOf ?: { SortName.of(nameOf(it)) }
     val cmp = Comparator<T> { a, b ->
         if (mode == "name") {
-            val n = nameOf(a).compareTo(nameOf(b))
+            val n = nameKey(a).compareTo(nameKey(b)).let { if (it != 0) it else nameOf(a).compareTo(nameOf(b)) }
             if (asc) n else -n
         } else {
             val ka = if (mode == "size") sizeOf(a).toDouble() else timeOf(a)
@@ -91,7 +107,8 @@ fun <T> sortWorksList(items: List<T>, mode: String, asc: Boolean,
             }
             // 3.6.152：升序比较结果已经是「由旧到新」，只有要降序时才取反（见 Api.sortCircles 同款注释）。
             if (!asc) r = -r
-            if (r != 0) r else nameOf(a).compareTo(nameOf(b))
+            if (r != 0) r else nameKey(a).compareTo(nameKey(b))
+                .let { if (it != 0) it else nameOf(a).compareTo(nameOf(b)) }
         }
     }
     return items.sortedWith(cmp)
@@ -137,6 +154,12 @@ internal fun barTint(color: Color, ratio: Float = 0.22f): Color =
 internal fun String.dispWorkName(): String = replace("&#124;", "|")
 internal var ACCENT by mutableStateOf(Color(0xFFFF3DF2))
 internal var ACCENT2 by mutableStateOf(Color(0xFFB06BFF))
+// 3.7.131 镶边渐变对（3.7.132 按用户裁决扩大覆盖面）：模式切换时排序条/每日推荐/
+// 顶栏/英雄卡/底部胶囊等**可见镶边**全部走 TINT 逐帧渐变；唯一例外是滑动的网格卡片
+// 内部徽标（读 ACCENT，瞬切）——卡片正在滑动中，徽标换色根本注意不到，而它们是
+// 全树逐帧重组的大头（真机实测全树渐变每帧 36~67ms，镶边方案 ~11-22ms）。
+internal var ACCENT_TINT by mutableStateOf(Color(0xFFFF3DF2))
+internal var ACCENT2_TINT by mutableStateOf(Color(0xFFB06BFF))
 internal val ERR = Color(0xFFFF5ED0)
 
 // 3.7.93 函数化：顶层 const 会固化 s()，切语言冻住（与网页 themePresets 同坑）
@@ -156,9 +179,8 @@ internal fun appFieldColors() = androidx.compose.material3.OutlinedTextFieldDefa
 
 @Composable
 internal fun TopBar(title: String, onBack: () -> Unit, trailing: (@Composable () -> Unit)? = null) {
-    // 3.7.82（用户需求②）：顶部功能栏不再透出背景图——与网页 header 同一种实色（CARD_BG）。
-    Row(Modifier.fillMaxWidth().background(CARD_BG).padding(16.dp, 12.dp),
-        verticalAlignment = Alignment.CenterVertically) {
+    // 3.7.145：并入统一顶栏壳（底色/内边距/行高见 AppTopBarShell）；3.7.82 的实色 CARD_BG 撤。
+    AppTopBarShell {
         Text("←", color = TXT, fontSize = 20.sp,
             modifier = Modifier.clickable { onBack() }.padding(end = 10.dp))
         Text(title, color = TXT, fontSize = 18.sp,
@@ -192,27 +214,13 @@ private fun fmtStampShelf(ts: Long): String {
 }
 
 /**
- * 3.7.37：统一的「离线模式」黄色警告条（一级界面顶部）。
+ * 3.7.120：**离线横幅已删除**（原 `OfflineBanner`）。
  *
- * 用户要求取消"连不上服务器"的弹窗（每轮断线弹一次、还挡手势），改成与本地书架页
- * 同款的黄色横幅，插入首页/续读/喜爱/本地书架四个一级界面顶部——离线是**状态**，
- * 应该常驻可感知，而不是靠一个必须点掉的对话框提醒。
+ * 3.7.37 把它从"断线弹窗"改成了顶部黄色横幅，但横幅仍然是**插入式**的：一断网整页内容就被
+ * 顶下去、一连回来又弹回原处，用户实测「左右滑英雄卡时手感被它打断」。现在断网状态只在
+ * 底部功能栏右侧以一个断网徽标表达（`AppBars.kt::OfflineBadge`），不占布局、不挡手势，
+ * 点它才提示。原来那个「重试连接」按钮也不再需要——探活循环离线时每 3 秒自己重试一次。
  */
-@Composable
-fun OfflineBanner(onRetry: () -> Unit = {}, modifier: Modifier = Modifier) {
-    Row(modifier.fillMaxWidth().padding(horizontal = 12.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(Color(0x33FFC86B))
-            .border(1.dp, Color(0x66FFC86B), RoundedCornerShape(10.dp))
-            .padding(horizontal = 12.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        Text(AppI18n.s("📴 离线模式：连不上服务器，本地内容照常可用，进度会在联网后同步"),
-            color = Color(0xFFFFC86B), fontSize = 11.sp, lineHeight = 15.sp,
-            modifier = Modifier.weight(1f))
-        Text(AppI18n.s("重试连接"), color = Color(0xFFF2EEFA), fontSize = 12.sp,
-            modifier = Modifier.clickable { onRetry() }.padding(start = 8.dp))
-    }
-}
 
 /** 四态提示盒（加载 / 失败 / 空输入 / 无结果）——搜索页与标签检索页共用。
  *  3.7.46：原为 FeaturesSearch.kt 的 private，标签页也要用，提到公共文件。 */
@@ -221,3 +229,10 @@ fun SearchHint(content: @Composable () -> Unit) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { content() }
 }
 
+
+/** 体积文案（B / KB / MB）：爬取任务条与外部库卡片共用（3.8.0 从 CrawlMonitor 提到公共文件）。 */
+internal fun fmtBytesShort(n: Long): String = when {
+    n >= 1048576 -> String.format("%.1f MB", n / 1048576.0)
+    n >= 1024 -> String.format("%.0f KB", n / 1024.0)
+    else -> "$n B"
+}

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""网页端 DOM 引用守卫（3.6.125）。
+"""网页端 DOM 引用守卫。
 
-事故：3.7.78 删掉设置弹窗 `#modal`（里面含 `#btnPair`）后，`panel.js` 仍有一行
+事故：删掉设置弹窗 `#modal`（里面含 `#btnPair`）后，`panel.js` 仍有一行
 `$('#btnPair').addEventListener(...)`。`$()` = `document.querySelector`，元素不存在时返回
 `null` → 取属性抛 `TypeError` → **同文件后面所有绑定整段不执行**：
 顶栏二维码 `#btnPairTop`、别名登记 `#btnSettings` 两个入口一起变哑，用户看到的就是
@@ -67,7 +67,7 @@ def test_no_unguarded_access_to_missing_id():
 
 
 def test_removed_nodes_are_not_referenced():
-    """3.7.78 删掉的节点别再回来（它们只会以"不存在的 id"形态出现）。"""
+    """删掉的节点别再回来（它们只会以"不存在的 id"形态出现）。"""
     known = _known_ids()
     for gone in ("btnPair", "modal", "settingsRoot"):
         assert gone not in known, "%s 已随设置弹窗删除，不该再被创建" % gone

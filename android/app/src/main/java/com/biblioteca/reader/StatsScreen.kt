@@ -53,7 +53,7 @@ fun StatsScreen(onBack: () -> Unit, onOpenArtist: (String) -> Unit = {},
                 scrollState: ScrollState = rememberScrollState()) {
     BackHandler { onBack() }
     var stats by remember { mutableStateOf<Api.StatsOverview?>(null) }
-    var follows by remember { mutableStateOf<List<Api.FollowItem>>(emptyList()) }
+    var follows by remember { mutableStateOf<List<FavItem>>(emptyList()) }
     var error by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     // 3.7.12 下拉刷新：任何界面都能下拉
@@ -63,7 +63,7 @@ fun StatsScreen(onBack: () -> Unit, onOpenArtist: (String) -> Unit = {},
         scope.launch {
             try {
                 stats = withContext(Dispatchers.IO) { Api.statsOverview() }
-                follows = try { withContext(Dispatchers.IO) { Api.follows() } } catch (_: Exception) { emptyList() }
+                follows = try { withContext(Dispatchers.IO) { Api.favList("artist") } } catch (_: Exception) { emptyList() }
             }
             catch (e: Exception) { error = e.message ?: e.toString() }
             refreshing = false   // 3.7.66 成功失败都收尾
@@ -78,7 +78,7 @@ fun StatsScreen(onBack: () -> Unit, onOpenArtist: (String) -> Unit = {},
     ) {
     Column(Modifier.fillMaxSize()
         .verticalScroll(scrollState)) {
-        Row(Modifier.fillMaxWidth().padding(16.dp, 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        AppTopBarShell {
             Text("←", color = Color(0xFFF2EEFA), fontSize = 20.sp,
                 modifier = Modifier.clickable { onBack() }.padding(end = 10.dp))
             Text("📊 " + AppI18n.s("个人统计"), color = Color(0xFFF2EEFA), fontSize = 18.sp)
@@ -98,7 +98,7 @@ fun StatsScreen(onBack: () -> Unit, onOpenArtist: (String) -> Unit = {},
 
 /** 统计总览：喜爱画师 + 六卡数字 + 入库增长曲线 + 最常看画师 Top10。 */
 @Composable
-private fun StatsOverview(s: Api.StatsOverview, follows: List<Api.FollowItem>,
+private fun StatsOverview(s: Api.StatsOverview, follows: List<FavItem>,
                           onOpenArtist: (String) -> Unit) {
     // 3.2 关注的画师：新作品计数（浏览档案页即清零）
     if (follows.isNotEmpty()) {
@@ -114,7 +114,7 @@ private fun StatsOverview(s: Api.StatsOverview, follows: List<Api.FollowItem>,
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         StatCard("✅ " + AppI18n.s("已读"), "${s.finished}", Modifier.weight(1f))
         StatCard("📖 " + AppI18n.s("在读"), "${s.started}", Modifier.weight(1f))
-        StatCard("⭐ " + AppI18n.s("收藏"), "${s.favorites}", Modifier.weight(1f))
+        StatCard("❤ " + AppI18n.s("喜爱"), "${s.favorites}", Modifier.weight(1f))
     }
     // 入库增长曲线（最近 90 天，柱状）
     if (s.byDay.isNotEmpty()) StatsGrowthChart(s.byDay)
@@ -126,23 +126,23 @@ private fun StatsOverview(s: Api.StatsOverview, follows: List<Api.FollowItem>,
 /** 喜爱的画师行：点击开档案；有新作品时挂「新 N」计数（浏览档案页即清零）。 */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun StatsFollows(follows: List<Api.FollowItem>, onOpenArtist: (String) -> Unit) {
+private fun StatsFollows(follows: List<FavItem>, onOpenArtist: (String) -> Unit) {
     Text("❤ " + AppI18n.s("喜爱的画师"), color = Color(0xFF9A8FB8), fontSize = 12.sp,
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
     follows.forEach { f ->
         // 3.7.21 需求1：喜爱的画师行去长按复制（点击照旧开档案）
         Row(Modifier.fillMaxWidth()
-            .combinedClickable(onClick = { onOpenArtist(f.author) })
+            .combinedClickable(onClick = { onOpenArtist(f.title) })
             .padding(horizontal = 16.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            Text("👤 " + f.author, color = Color(0xFFF2EEFA), fontSize = 13.sp,
+            Text("👤 " + f.title, color = Color(0xFFF2EEFA), fontSize = 13.sp,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            if (f.newCount > 0) {
-                Text(AppI18n.sf("新 %1", f.newCount), color = Color(0xFF1C1433), fontSize = 10.sp,
+            if (f.new > 0) {
+                Text(AppI18n.sf("新 %1", f.new), color = Color(0xFF1C1433), fontSize = 10.sp,
                     modifier = Modifier.clip(RoundedCornerShape(999.dp))
                         .background(ACCENT2).padding(horizontal = 8.dp, vertical = 2.dp))
             }
-            Text(AppI18n.sf("%1 部", f.works), color = Color(0xFF9A8FB8), fontSize = 11.sp,
+            Text(AppI18n.sf("%1 部", f.count), color = Color(0xFF9A8FB8), fontSize = 11.sp,
                 modifier = Modifier.padding(start = 10.dp))
         }
     }

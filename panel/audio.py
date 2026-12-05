@@ -20,11 +20,13 @@ _RE_LRC_OFFSET = re.compile(r"^\[offset:\s*([+-]?\d+)\s*\]", re.IGNORECASE)
 
 
 def _work_audio_entries(w):
-    """作品的音频轨：[(定位符, 条目名, 大小)]。定位符 = 绝对路径（文件夹作品）或
-    zip 内条目名（压缩包作品）。natural 排序（1-01 < 1-02 < …）。"""
+    """作品的音频轨：[(zip 内条目名, 条目名, 大小)]，natural 排序（1-01 < 1-02 < …）。
+
+    3.7.124：文件夹作品已下线，定位符不再是"磁盘绝对路径"，只剩 zip 内条目名；
+    原先那条 os.walk 分支一并删除。"""
     path = w.get("path") or ""
     out = []
-    if w.get("kind") == "archive" and os.path.splitext(path)[1].lower() in (".zip", ".cbz"):
+    if os.path.splitext(path)[1].lower() in (".zip", ".cbz"):
         try:
             with zipfile.ZipFile(path) as z:
                 for i in z.infolist():
@@ -34,15 +36,6 @@ def _work_audio_entries(w):
                         out.append((i.filename, i.filename, i.file_size))
         except Exception:
             return []
-    elif w.get("kind") == "folder" and os.path.isdir(path):
-        for dp, _dn, fns in os.walk(path):
-            for fn in fns:
-                if os.path.splitext(fn)[1].lower() in AUDIO_EXTS:
-                    fp = os.path.join(dp, fn)
-                    try:
-                        out.append((fp, os.path.relpath(fp, path), os.path.getsize(fp)))
-                    except OSError:
-                        continue
     out.sort(key=lambda x: natural_key(x[1]))
     return out
 
@@ -98,21 +91,13 @@ def _audio_lrc_for(w, track_name):
     stem = os.path.splitext(os.path.basename(track_name))[0]
     path = w.get("path") or ""
     try:
-        if w.get("kind") == "archive" and os.path.splitext(path)[1].lower() in (".zip", ".cbz"):
+        if os.path.splitext(path)[1].lower() in (".zip", ".cbz"):
             with zipfile.ZipFile(path) as z:
                 for i in z.infolist():
                     if i.is_dir() or os.path.splitext(i.filename)[1].lower() not in LRC_EXTS:
                         continue
                     if os.path.splitext(os.path.basename(i.filename))[0] == stem:
                         return _parse_lrc_bytes(z.read(i.filename))
-        elif w.get("kind") == "folder" and os.path.isdir(path):
-            for dp, _dn, fns in os.walk(path):
-                for fn in fns:
-                    if os.path.splitext(fn)[1].lower() not in LRC_EXTS:
-                        continue
-                    if os.path.splitext(fn)[0] == stem:
-                        with open(os.path.join(dp, fn), "rb") as f:
-                            return _parse_lrc_bytes(f.read())
     except Exception:
         return []
     return []

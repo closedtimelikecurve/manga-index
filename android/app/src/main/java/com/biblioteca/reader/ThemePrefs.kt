@@ -14,6 +14,9 @@ internal data class ThemePreset(
     val id: String, val name: String, val accent: String, val accent2: String
 )
 
+/** 一份持久化的色对（3.7.126 本地模式平行主题）：联网/本地各一份，互不覆盖。 */
+internal data class ThemeColorPair(val accent: Color, val accent2: Color, val preset: String)
+
 /** 六套预设（3.7.80 抽到偏好层：档位推断与界面渲染共用一份，避免两处表各自漂移）。 */
 internal val THEME_PRESETS = listOf(   // i18n:data 预设名是 key，显示处统一 AppI18n.s
     ThemePreset("neon", "霓虹粉", "#ff3df2", "#b06bff"),   // i18n:data key 定义，显示处统一 AppI18n.s
@@ -56,6 +59,40 @@ object ThemePrefs {
     var bgMode by mutableStateOf("default")            // default | panel
     var bgName by mutableStateOf("")                   // 选用中的图库文件名（空 = 默认图）
     var bgVer by mutableStateOf(0L)                    // 背景图版本键（换图后破 Coil 缓存）
+
+    // ---- 3.7.126 本地模式平行主题：联网/本地各存一份色对，切换模式时渐变过渡 ----
+    // ACCENT/ACCENT2 仍是**唯一渲染真源**（FeaturesCommon 全局），两份色对只是
+    // 持久化的"目标值"；生效时机只有两个：切模式（带渐变）与启动（按存档模式直取）。
+    private val CYBER = ThemeColorPair(Color(0xFF4DC9FF), Color(0xFF7F9CFF), "cyber")
+    internal var onlinePair by mutableStateOf(ThemeColorPair(Color(0xFFFF3DF2), Color(0xFFB06BFF), "neon"))
+    internal var localPair by mutableStateOf(CYBER)             // 本地档默认赛博蓝（与联网档一眼可辨）
+    internal var localBg by mutableStateOf("")                  // 本地图库选中的背景文件名（空=跟随联网选择）
+    internal var localHero by mutableStateOf("")                // 本地图库选中的横幅文件名（空=内置 hero_local）
+
+    /** 目标模式的持久化色对。 */
+    internal fun pairFor(local: Boolean): ThemeColorPair = if (local) localPair else onlinePair
+
+    /** 保存某模式色对；改的是**当前模式**时立即写全局（取色器实时生效），另一份只落盘。 */
+    internal fun savePair(prefs: SharedPreferences, local: Boolean, pair: ThemeColorPair) {
+        if (local) localPair = pair else onlinePair = pair
+        val p = if (local) "local_theme_accent" else "theme_accent"
+        val p2 = if (local) "local_theme_accent2" else "theme_accent2"
+        val pp = if (local) "local_theme_preset" else "theme_preset"
+        prefs.edit().putString(p, hexOf(pair.accent)).putString(p2, hexOf(pair.accent2))
+            .putString(pp, pair.preset).apply()
+        if (local == localMode) {
+            ACCENT = pair.accent; ACCENT2 = pair.accent2; preset = pair.preset
+            ACCENT_TINT = pair.accent; ACCENT2_TINT = pair.accent2   // 取色器即时生效
+        }
+    }
+
+    /** 保存本地图库槽位（需求③④：背景 / 横幅；空串 = 取消选用）。 */
+    internal fun saveLocalSlots(prefs: SharedPreferences, bg: String? = null, hero: String? = null) {
+        if (bg != null) localBg = bg
+        if (hero != null) localHero = hero
+        prefs.edit().putString("local_bg", localBg).putString("local_hero", localHero).apply()
+    }
+
     /** 首页横幅槽位（3.7.94）：hero 是**全局单份**（网页首页在用），APP 只记服务端
      *  当前启用的图库文件名做「使用中」角标——APP 不渲染横幅，无需本地字节。 */
     var galleryHero by mutableStateOf("")
@@ -67,11 +104,25 @@ object ThemePrefs {
     fun bgPath(ctx: Context): File = File(ctx.filesDir, "theme_bg.img")
 
     fun load(prefs: SharedPreferences) {
-        accent = parseHexColor(prefs.getString("theme_accent", "")) ?: Color(0xFFFF3DF2)
-        accent2 = parseHexColor(prefs.getString("theme_accent2", "")) ?: Color(0xFFB06BFF)
-        // 存量兼容：3.7.79 及以前没有 theme_preset，按"色对是否等于某预设"推断
-        preset = prefs.getString("theme_preset", "")?.takeIf { it.isNotEmpty() }
-            ?: inferPreset(accent, accent2)
+        // 3.7.126：联网/本地两份色对各自读档；全局 ACCENT/ACCENT2 按**存档模式**直取
+        // （启动不渐变；存档模式读 local_mode 键，与 AppState.init 的恢复同源同值）。
+        val a1 = parseHexColor(prefs.getString("theme_accent", "")) ?: Color(0xFFFF3DF2)
+        val a2 = parseHexColor(prefs.getString("theme_accent2", "")) ?: Color(0xFFB06BFF)
+        val p1 = prefs.getString("theme_preset", "")?.takeIf { it.isNotEmpty() }
+            ?: inferPreset(a1, a2)
+        onlinePair = ThemeColorPair(a1, a2, p1)
+        val l1 = parseHexColor(prefs.getString("local_theme_accent", "")) ?: CYBER.accent
+        val l2 = parseHexColor(prefs.getString("local_theme_accent2", "")) ?: CYBER.accent2
+        val lp = prefs.getString("local_theme_preset", "")?.takeIf { it.isNotEmpty() }
+            ?: inferPreset(l1, l2)
+        localPair = ThemeColorPair(l1, l2, lp)
+        localBg = prefs.getString("local_bg", "") ?: ""
+        localHero = prefs.getString("local_hero", "") ?: ""
+        val start = pairFor(prefs.getBoolean("local_mode", false))
+        accent = start.accent
+        accent2 = start.accent2
+        ACCENT_TINT = start.accent; ACCENT2_TINT = start.accent2
+        preset = start.preset
         // 3.7.74：历史值 "custom"（相册直选）并入 "panel"——相册图现在先进图库再选用，
         // 已下载的那张仍留在 theme_bg.img 里，照常铺底。
         bgMode = if (prefs.getString("theme_bg", "default") == "default") "default" else "panel"
@@ -86,17 +137,16 @@ object ThemePrefs {
         prefs.edit().putFloat("theme_bg_alpha", bgAlpha).apply()
     }
 
+    /** 3.7.126 兼容门面：把当前全局色写回**当前模式**的持久化色对
+     *  （旧调用点 ThemeScreen 的"自定义取色"走这里；改非当前模式请用 savePair）。 */
     fun saveColors(prefs: SharedPreferences) {
-        prefs.edit()
-            .putString("theme_accent", hexOf(accent))
-            .putString("theme_accent2", hexOf(accent2))
-            .apply()
+        savePair(prefs, localMode, ThemeColorPair(accent, accent2, preset))
     }
 
     /** 记档位（与 saveColors 分开：写色不等于换档，换档也不等于改色）。 */
     fun savePreset(prefs: SharedPreferences, id: String) {
         preset = id
-        prefs.edit().putString("theme_preset", id).apply()
+        saveColors(prefs)
     }
 
     /** 颜色对撞上哪个预设；都不像 → custom（用户以前手动调过的颜色不会被误判成预设）。 */

@@ -7,7 +7,9 @@
         [Peach Candy (ゆき恵)] → 社团名 Peach Candy，个人名 ゆき恵
   1. 个人名：社团主括号内 () 的内容（非汉化组）
   2. 汉化组词条：[] 或 () 含 汉化/漢化/中国翻訳/中国語/搬運/搬运/個人/个人
-     → 一律视为汉化组词条，绝不作为社团名或个人名；全角【…】同样归入汉化组
+     → 一律视为汉化组词条，绝不作为社团名或个人名；全角【…】同样归入汉化组。
+     关键词表在 config.json 的 `group_keywords`（可增删改），**豁免名单优先**：
+     把 `XXの個人サークル` 这类真实社团名加进 `term_whitelist` 即可放行。
   3. 展会标签：() 匹配 C+数字 / FF+数字 / COMIC1 等
   4. 原作标签：() 匹配原作名单（config.json 的 originals 可扩展）
   5. 待定词条：主括号为裸 [a]（无 ()）时 → 个人名= a（前端按个人名展示），
@@ -22,21 +24,21 @@ import os
 import re
 
 
-# ---- 纯文本/括号处理（3.6.64 抽至 panel/text.py；此处再导出保持 djc_parse.* 命名面）----
+# ---- 纯文本/括号处理（抽至 panel/text.py；此处再导出保持 djc_parse.* 命名面）----
 # _dedup / _clean_title 是 analyze_filename 内部要用到的，必须一并导入（不只是对外暴露）。
 from panel.text import (                                              # noqa: E402,F401
-    clean_spaces, normalize_symbols, sanitize_windows_name,
+    clean_spaces, squeeze_spaces, normalize_symbols, sanitize_windows_name,
     strip_wrappers, repair_name, _dedup, _clean_title, _norm,
 )
 from panel.terms import (                                             # noqa: E402,F401
-    DEFAULT_ORIGINALS, GROUP_KEYWORDS, is_group_term, is_platform_term,
-    load_originals, _skip_term,
+    DEFAULT_ORIGINALS, is_group_term, is_platform_term, is_term_exempt,
+    group_keywords, set_group_keywords, set_exempt_hook, load_originals, _skip_term,
 )
-# 字形折叠（繁/日文新字体 → 简体）统一放在 panel/variants.py：3.6.173 起它还负责
+# 字形折叠（繁/日文新字体 → 简体）统一放在 panel/variants.py：它还负责
 # "同一社团被 JM 繁体与日文原名劈成两档"这条，表在那里维护、加字只需一行。
 from panel.variants import fold as fold_variants                      # noqa: E402
 
-# ---- 词条规范化键（3.6.156 从 crawlers/wnacg_text.py 下沉）----
+# ---- 词条规范化键（从 crawlers/wnacg_text.py 下沉）----
 # services/crawl_dup 等管理层代码也用它做去重比对——文本折叠是中性解析能力，
 # 不该让管理层顶层依赖 crawlers 包（公开发行版不含 wnacg 站点适配也能导入）。
 _PUNCT = ('[]()（）【】「」『』・·。.，,～~〜!！?？♡♥♪☆★×+:：;；|｜／/\\—_-'
@@ -51,6 +53,15 @@ _VARIANT_MAP = str.maketrans({"宫": "宮", "乐": "楽", "经": "経", "译": "
                               "查": "査", "时": "時", "调": "調", "亚": "亜",
                               "间": "間", "无": "無", "后": "後", "阳": "陽",
                               "恋": "戀", "声": "聲", "画": "畫", "丝": "絲"})
+
+
+# 作者位里的「他者」占位词：不是人名，不该进画师库，也不该进归档子目录名。
+# 按**整名相等**比对（不做子串匹配），避免误伤 `其他` `他社` 这类正常词。
+#  scan（画师字段）与 coop（归档子目录名）共用这一份。
+JUNK_AUTHORS = frozenset({
+    "他", "他?", "他？", "他等", "他多数", "其他", "其他作者",
+    "ほか", "その他", "など", "等", "etc", "and more", "and others",
+})
 
 
 def _norm_key(s):
@@ -105,10 +116,23 @@ def _lead_paren_circle(name, primary_bracket):
 
 def split_circle_personal(bracket):
     """把 [C (P)] 内容拆成 (社团名 C, 个人名 P)。
+
     取第一个“非汉化组”的 ()；返回 (C, P)；若 (P) 内容为汉化组则继续找。
-    无 () → 返回 (None, 整个内容)。"""
+    无 () → 返回 (None, 整个内容)。
+
+    **方括号以 `(` 开头、括号后面还有内容时，这个括号属于社团名**（3.9.34 报障）：
+    社团名本身可以带括号，`[(A)C (芳よしゆき)]` 里 `(A)` 是团名的一部分（团名就是
+    `(A)C`），不是画师。旧写法把 `(A)` 当画师、剩下 `C (芳よしゆき)` 当团名，再规范化
+    就成了 `[C (芳よしゆき) (A)]`——团名被劈成两半、画师串里多了个 A，而且这条脏名字
+    会一路写进主库、外部库和索引。判据只看“开头即括号且后面还有东西”这一条，不影响
+    常规的 `[against (すみい)]`（括号前有团名）与 `[(单独画师)]`（括号后没内容）。
+    """
     b = bracket
-    for m in re.finditer(r"\(([^()]*)\)", b):
+    cands = list(re.finditer(r"\(([^()]*)\)", b))
+    start = 0
+    if cands and not b[:cands[0].start()].strip() and b[cands[0].end():].strip():
+        start = 1
+    for m in cands[start:]:
         t = m.group(1).strip()
         if t and not is_group_term(t):
             c = (b[:m.start()] + b[m.end():]).strip()
@@ -118,7 +142,10 @@ def split_circle_personal(bracket):
 
 # 合作作品作者分隔符（E-Hentai 惯例 "A x B"；&/＆ 直连；× 全角乘号；、为日文顿号）。
 # 拉丁字母 "x" 必须两侧带空格——避免拆散 Rex、xenon 这类含 x 的罗马字名。
-_AUTHOR_SEP_RES = (re.compile(r"\s*[&＆]\s*"), re.compile(r"\s*×\s*"),
+# `+` / `＋` 也是合作写法（实测 `[TwinBox (花花捲+草草饅)]`），人名里不会出现加号，
+# 直连即可拆；空格分隔**不收**——`矢澤 おけ` 这类姓+名的空格不能当合作，那种不规范写法
+# 由人判断后手工归位。
+_AUTHOR_SEP_RES = (re.compile(r"\s*[&＆+＋]\s*"), re.compile(r"\s*×\s*"),
                    re.compile(r"\s+[xX]\s+"), re.compile(r"\s*、\s*"),
                    re.compile(r"\s*,\s*"))   # 顿号已归一成逗号；直连逗号同样是合作分隔符
 
@@ -297,10 +324,19 @@ def parse_filename(name, originals=None, norm_to_canon=None):
     personal: 兼容字段 = personals[0]（历史单值语义，保留第一作者）。
     circles:  合作社团列表（社团区域含 ","/"，"/"、" 时拆开；否则为 [原名]）。
 
-    3.6.64 结构：标签收集在 `_paren_tags`，单条归类在 `_tag_type`。
+    结构：标签收集在 `_paren_tags`，单条归类在 `_tag_type`。
     """
     norm_to_canon = norm_to_canon or {}
     kind, circle, personal, bare = primary_bracket_info(name)
+    # 社团/画师/待定词条也要压掉排版空格。否则 `[70 年式悠久機関 (遠藤沖人)]`
+    # 解析出的 circle 带着多余空格，与物理目录名（`70年式悠久機関`）不相等，
+    # `_bucket_by_circle` 会把它当成另一个社团建出"0 部的影子条目"——前端于是有两个
+    # 名字只差一个空格、其中一个永远空着。
+    # **用 squeeze_spaces 而不是 clean_spaces**：后者会把 `TOZAN_BU` 的下划线变成空格，
+    # 那是站点原始写法，改了反而离物理目录更远。
+    circle = squeeze_spaces(circle) if circle else circle
+    personal = squeeze_spaces(personal) if personal else personal
+    bare = squeeze_spaces(bare) if bare else bare
     shown_personal = personal if kind == "circle" else bare
     personals = split_authors(shown_personal) if shown_personal else []
     # 合作社团：社团区域（[C (P)] 的 C；无社团时看裸词条 bare）出现 , ， 、
@@ -366,7 +402,7 @@ def analyze_filename(name):
     {kind, circle, personal, bare, uncensored, groups, events, originals,
      cn_lang, other_brackets, other_parens, title}
 
-    3.6.64 结构：本函数只做「扫 token → 定主括号 → 组装」，
+    结构：本函数只做「扫 token → 定主括号 → 组装」，
     分流规则在 `_take_bracket_token`（【】/[]/() 三套），主括号裁决在 `_pick_primary`。
     """
     bag = _token_bag()
@@ -488,7 +524,7 @@ def normalize_filename(base, ext="", circle=None, personal=None):
     原作词条走词条库输出，保留其规范写法如 Re_Dive）。
     返回规范后的完整文件名；无法生成时返回 ""。
 
-    3.6.64 结构：`_normalized_fields` 归一字段，`_compose_normalized` 拼装。
+    结构：`_normalized_fields` 归一字段，`_compose_normalized` 拼装。
     """
     a = analyze_filename(base)
     fields = _normalized_fields(a, circle, personal)

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""services/crawl_probe.py —— 「分区爬取」的探测层（3.7.54；3.7.57 多站点）。
+"""services/crawl_probe.py —— 「分区爬取」的探测层（多站点）。
 
 两步，都很轻：
   1) `probe_search(term, kind, pages, start, site)`：站点搜索 → 标题 + 页数 + **压缩封面**；
@@ -10,7 +10,7 @@
 手机侧未必能直连；原始 webp 对流量也偏大。这里统一重编码成 **160px 宽的 WebP**
 （Pillow 不支持时退回 JPEG），并按 URL 哈希落 `_cache/crawl_thumb/`，二次请求零网络。
 
-3.7.55 两项提速（用户实测"封面加载太慢 / 只出 24 部"）：
+两项提速（用户实测"封面加载太慢 / 只出 24 部"）：
   * **不再走爬虫限速**：`fetch(..., throttle=False)`——限速是给站点页面用的 1.2~2.5s/次，
     24 张封面排队就是 30 秒起步，这是"慢"的根因；
   * **搜索即预热**：结果一返回就用 4 线程把封面抓进缓存（`_warm_covers`），
@@ -29,7 +29,7 @@ import time
 import urllib.parse
 
 import common
-from common import crawl_log as log    # 3.6.156：services 层零 crawlers 顶层依赖；
+from common import crawl_log as log    # services 层零 crawlers 顶层依赖；
 # BUILTIN_DOMAINS（wnacg 域名表）与 fetch（wnacg 网络层）只在封面代理的函数体内用，
 # 改为函数内延迟 import——公开发行版不含 wnacg 适配时本模块照常导入。
 from services import crawl_dup
@@ -54,7 +54,7 @@ THUMB_QUALITY = 46
 _SITE = [""]
 _HOST_OK_RE = re.compile(r"^[a-z0-9][a-z0-9.-]*$", re.I)
 _FAMILY_RE = re.compile(r"^(?:t\d+\.)?(?:wnimg\d*|wnacg\d*|www\.wn\d+)\.[a-z]+$", re.I)
-# 3.7.58：JM 图床（`cdn-msp*.jmapiproxy*.cc` / `jmapinodeudzn.net`）。直连爬取的
+# JM 图床（`cdn-msp*.jmapiproxy*.cc` / `jmapinodeudzn.net`）。直连爬取的
 # 锁定期要显示封面，必须放行；仍按"已知图床"白名单，不是任意域名。
 _JM_IMG_RE = re.compile(r"^cdn-msp\d*\.(?:jmapiproxy\d*\.cc|jmapinodeudzn\.net)$", re.I)
 
@@ -74,6 +74,60 @@ def _thumb_dir():
     return d
 
 
+_CACHE_MAX_BYTES = 30 * 1024 * 1024   # 用户 2026-10-31 定的硬上限：30MB
+_TRIM_EVERY = 20                      # 每落盘这么多张才查一次总量（每张都扫目录太浪费）
+_writes = [0]
+
+
+def _purge_cache():
+    """退出前**清空**封面缓存（用户 2026-10-31：「允许全清那就再设计一条退出前全清的程序」）。
+
+    与 30MB 上限的分工：上限管"运行期间别涨"，这里管"关机别留"。缓存全是可重抓的
+    缩略图，留着只占地方；正常退出（Ctrl+C / 面板关闭）时由 `atexit` 触发。
+    **强杀（taskkill /F）不会执行 atexit**，那种情况靠 30MB 上限兜底。
+    """
+    d = os.path.join(common.CACHE_DIR, "crawl_thumb")
+    try:
+        names = os.listdir(d)
+    except OSError:
+        return
+    for n in names:
+        try:
+            os.unlink(os.path.join(d, n))
+        except OSError:
+            continue
+
+
+def _trim_cache():
+    """封面缓存超过 30MB 时按 mtime 从旧删到 80%。
+
+    不设上限它会一直涨（每张 160px WebP 约 10~20KB，一次 24 张的批次就是几百 KB，
+    长期累积到几百 MB）。删的是缓存不是数据：删了下次重新抓，代价只是一次出站。
+    """
+    try:
+        files, total = [], 0
+        for e in os.scandir(_thumb_dir()):
+            try:
+                st = e.stat()
+            except OSError:
+                continue
+            files.append((st.st_mtime, st.st_size, e.path))
+            total += st.st_size
+        if total <= _CACHE_MAX_BYTES:
+            return
+        files.sort()
+        for _mt, size, p in files:
+            if total <= _CACHE_MAX_BYTES * 0.8:
+                break
+            try:
+                os.unlink(p)
+                total -= size
+            except OSError:
+                continue
+    except OSError:
+        return
+
+
 def _cover_allowed(url):
     """只放行站点域名族的 http(s) 封面地址（防 SSRF）。"""
     try:
@@ -89,11 +143,11 @@ def _cover_allowed(url):
     if host in {d.lower() for d in BUILTIN_DOMAINS}:
         return True
     if host == "nhentai.net" or host.endswith(".nhentai.net"):
-        return True              # 3.7.57：N站封面（t/t3/i.nhentai.net）
+        return True              # N站封面（t/t3/i.nhentai.net）
     if _JM_IMG_RE.match(host):
-        return True              # 3.7.58：JM 图床封面（cdn-msp*.jmapiproxy*.cc）
+        return True              # JM 图床封面（cdn-msp*.jmapiproxy*.cc）
     if host == "ehgt.org" or host.endswith(".ehgt.org"):
-        return True              # 3.6.110：E站缩略图域族（ehgt/ul.ehgt/s.ehgt）
+        return True              # E站缩略图域族（ehgt/ul.ehgt/s.ehgt）
     return bool(_FAMILY_RE.match(host))
 
 
@@ -112,7 +166,7 @@ def _fetch_cover(url):
     if "nhentai.net" in url:
         ref0 = "https://nhentai.net/"
     elif "ehgt.org" in url:
-        ref0 = "https://e-hentai.org/"       # 3.6.110：E站缩略图
+        ref0 = "https://e-hentai.org/"       # E站缩略图
     else:
         ref0 = _referer()
     for ref in (ref0, None):
@@ -189,6 +243,10 @@ def _fetch_and_cache(url):
             f.write(data)
     except OSError as e:
         log("[封面] 缓存写盘失败（不影响本次返回）：%s" % str(e)[:60])
+    _writes[0] += 1
+    # 首个写入 + 之后每 20 张各查一次：冷启动（历史缓存已超限）也要能立刻收口
+    if _writes[0] == 1 or _writes[0] % _TRIM_EVERY == 0:
+        _trim_cache()
     return data, mime
 
 
@@ -293,7 +351,7 @@ def probe_search(term, kind="author", pages=0, start=1, site="wnacg"):
                   "thumb": r["thumb"], "cover": _cover_proxy_url(r["thumb"]),
                   "token": r.get("token", "")}
                  for r in d["works"]]
-        crawl_dup.annotate(works, _kind_of(kind), term)   # 3.7.61/62：只跟本分区比
+        crawl_dup.annotate(works, _kind_of(kind), term)   # /62：只跟本分区比
         _warm_covers([w["thumb"] for w in works])
         return {"ok": True, "term": term, "kind": _kind_of(kind), "site": s,
                 "siteLabel": sites.site_label(s), "domain": "",
@@ -306,7 +364,7 @@ def probe_search(term, kind="author", pages=0, start=1, site="wnacg"):
     works = [{"aid": r["aid"], "title": r["title"], "pages": r["pages"],
               "thumb": r["thumb"], "cover": _cover_proxy_url(r["thumb"])}
              for r in results]
-    crawl_dup.annotate(works, _kind_of(kind), term)   # 3.7.61/62：只跟本分区比
+    crawl_dup.annotate(works, _kind_of(kind), term)   # /62：只跟本分区比
     _warm_covers([w["thumb"] for w in works])
     if start > 1:
         has_more = len(works) >= pages * SITE_PAGE      # 抓满一页 → 后面大概还有

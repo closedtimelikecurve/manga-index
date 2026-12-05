@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""tests/_originals_helpers.py —— 原作分区测试的共用夹具与常量（3.6.83 从测试文件抽出）。
+"""tests/_originals_helpers.py —— 原作分区测试的共用夹具与常量（从测试文件抽出）。
 
 拆出的原因：拆分时 `test_originals_manual.py` 有 902 行（有效代码 597），已超「物理 800 / 代码 400」；
 两个测试文件若各自复制 `lib_env` / `_seed`，夹具就会漂移。
@@ -44,7 +44,7 @@ def lib_env(tmp_path, monkeypatch):
     monkeypatch.setitem(app.CFG, "root", str(root))
     monkeypatch.setitem(app.CFG, "token", "")
     # 词条库全局态：端点内会整体重载，必须可还原（否则污染后续测试的解析结果）。
-    # 3.6.28 起用**纯内置名单**重建映射（load_originals(None) 不读任何 config）——
+    # 用**纯内置名单**重建映射（load_originals(None) 不读任何 config）——
     # 此前复制"进程启动态"，会把真实 config.json 里用户新加的词条带进来
     # （用户把分区归一成 'Fate Grand Order' 后 4 个测试连红，测试对用户数据敏感）。
     # 宽松归一要能命中内置名单才能测到变体归一，内置名单保持完整。
@@ -78,7 +78,7 @@ def _seed_fgo(lib_env):
 def _seed_builtin(lib_env):
     """文件名括号**字面等于内置原作名**的作品 → 解析产出内置 original 标签。
     分区靠 djc_parse 内置名单存活（config 词条库为空）——真实库里这类分区最常见，
-    也是 3.6.28「归一后旧分区复活」报障的宿主：内置词条不随词条库删除。"""
+    也是 「归一后旧分区复活」报障的宿主：内置词条不随词条库删除。"""
     circ = lib_env / "社团C"
     circ.mkdir()
     _make_zip(circ / "[社团C] 内置原作测试 (FateGrand Order).zip")

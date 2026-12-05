@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""3.6.19「原作分区设为封面」回归测试。
+"""「原作分区设为封面」回归测试。
 
 背景：区域封面分三桶（circles / artists / originals）落盘在 region_covers.json，
 但 _region_covers_load() 只解析了 circles 与 artists 两个桶 —— originals 桶虽然能被

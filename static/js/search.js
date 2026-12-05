@@ -175,6 +175,7 @@ async function renderResumeView() {
         '<div class="cover-wrap" data-nocopy>' +
           '<img loading="lazy" src="' + coverUrl(it.group, it.work) + '" alt="" onerror="this.closest(\'.cover-wrap\').classList.add(\'noimg\')">' +
           '<span class="rec-badge">' + esc(tf('读到 %1 / %2', (it.last_page || 0) + 1, it.pages || '?')) + '</span>' +
+          (it.wm ? '<span class="wm-badge" title="' + esc(t('内页底部带站点水印，可用「重新获取」换源')) + '">' + esc(t('含水印')) + '</span>' : '') +
         '</div>' +
         '<div class="meta">' +
           '<div class="title">' + esc(it.work) + '</div>' +
@@ -195,46 +196,49 @@ async function renderResumeView() {
   paint();
 }
 
-/* ---------- 3.5.1 喜爱画师独立视图（#/loved）：右上角「❤ 喜爱」一级入口 ----------
-   数据取 /api/follows（作品数 + 自上次查看以来的新作品数）；卡片沿用首页「全部画师」分区
-   的样式，点 ❤ 直接取消喜爱。原先这里没有入口，要连点 3 次 chip 才切得到。 */
-/* ---------- 3.5.1 喜爱画师独立视图（#/loved）：右上角「❤ 喜爱」一级入口 ----------
-   数据取 /api/follows（作品数）；卡片沿用首页「全部画师」分区的样式，点 ❤ 直接取消喜爱。
-   原先这里没有入口，要连点 3 次 chip 才切得到。
-   3.7.10：① 新增区域内搜索框（只筛选本页已加载的喜爱画师，与 APP 端同款）；
-   ② 移除左上角「有新 N」计数红点——用户明确该系统不需要红点。 */
+/* ---------- 3.5.1 喜爱视图（#/loved）→ 3.7.133 四层级：作品/社团/画师/同人 ----------
+   数据取 /api/favorites/list?kind=（统一卡片载荷）；标题下方循环胶囊切层级
+   （逻辑与首页信息流同款）；卡片上的小爱心 = 层级内取消喜爱。
+   3.7.10：区域内搜索框（只筛选本页已加载项，与 APP 端同款）。 */
+/* 用函数而非常量表：t() 在渲染期求值（切语言即时生效），且 t('字面量') 直连
+   是 i18n 缺口报表识别接线的唯一口径。 */
+function lovedLevels() {
+  return [
+    { kind: 'work', label: t('作品'), empty: t('还没有喜爱的作品——在社团页/画师页点亮卡片右下角的小爱心吧') },
+    { kind: 'circle', label: t('社团'), empty: t('还没有喜爱的社团——在首页点亮社团卡右下角的小爱心吧') },
+    { kind: 'artist', label: t('画师'), empty: t('还没有喜爱的画师——去首页「全部画师」点亮右下角的爱心吧') },
+    { kind: 'original', label: t('同人'), empty: t('还没有喜爱的同人分区——在首页同人分区点亮卡片右下角的小爱心吧') },
+  ];
+}
+
 async function renderLovedView() {
   hideEmpty(); hideGridEmpty();
+  const levels = lovedLevels();
+  const lv = levels.find(l => l.kind === (state.lovedKind || 'work')) || levels[0];
   $('#viewHead').innerHTML =
     '<button class="back" id="btnBack">← ' + esc(t('返回')) + '</button>' +
-    '<h2>❤ ' + esc(t('喜爱的画师')) + '</h2>' +
-    '<input class="region-search" id="lovedSearch" placeholder="' + esc(t('筛选喜爱的画师…')) + '">' +
-    '<span class="sub">' + esc(t('点卡片进画师档案 · 点 ❤ 取消喜爱')) + '</span>';
+    '<h2>❤ ' + esc(t('喜爱')) + ' · ' + esc(t(lv.label)) + '</h2>' +
+    '<span class="sub">' + esc(t('点击切换：作品 → 社团 → 画师 → 同人')) + '</span>';
   const grid = $('#grid');
   grid.className = 'grid';
   grid.innerHTML = '<div class="panel entry-empty" style="grid-column:1/-1">' + esc(t('加载中…')) + '</div>';
-  let follows = [];
+  let items = [];
   try {
-    const d = await api('/api/follows');
-    follows = d.follows || [];
+    const d = await api('/api/favorites/list?kind=' + enc(lv.kind));
+    items = d.items || [];
   } catch (e) {
     grid.innerHTML = '<div class="panel entry-empty" style="grid-column:1/-1">' + esc(tf('%1失败：%2', t('加载'), e.message)) + '</div>';
     return;
   }
-  if (state.view !== 'loved') return;
-  if (!follows.length) {
-    grid.innerHTML = '<div class="panel entry-empty" style="grid-column:1/-1">' +
-      esc(t('还没有喜爱的画师。')) + '<br><span class="sub">' +
-      esc(t('在首页切到「全部画师」，或打开任意画师档案，点卡片右下角的 ❤ 就会收藏到这里。')) + '</span></div>';
-    return;
-  }
+  if (!document.getElementById('lovedChip')) return;   // 视图已被切走
   const searchBox = $('#lovedSearch');
   const paint = () => {
-    // 3.7.10 过滤：画师名包含即命中（忽略大小写）
     const q = (searchBox.value || '').trim().toLowerCase();
-    const shown = q ? follows.filter(f => f.author.toLowerCase().includes(q)) : follows;
+    const shown = q ? items.filter(f => f.title.toLowerCase().includes(q)) : items;
     if (!shown.length) {
-      grid.innerHTML = '<div class="panel entry-empty" style="grid-column:1/-1">' + esc(tf('没有匹配「%1」的喜爱画师。', q)) + '</div>';
+      grid.innerHTML = '<div class="panel entry-empty" style="grid-column:1/-1">' +
+        esc(q ? tf('没有匹配「%1」的内容', q) : t(lv.empty)) + '</div>';
+      bindFavHearts(grid);
       return;
     }
     grid.innerHTML = '';
@@ -242,33 +246,46 @@ async function renderLovedView() {
     for (const f of shown) {
       const card = document.createElement('div');
       card.className = 'circle-card';
-      card.dataset.artist = f.author;             // #grid 全局委托据此跳画师档案
-      card.title = tf('点击打开画师档案：%1', f.author);
+      if (lv.kind === 'work') { card.dataset.group = f.key.slice(0, f.key.indexOf('/')); card.dataset.work = f.title; }
+      else if (lv.kind === 'circle') card.dataset.group = f.key;
+      else if (lv.kind === 'artist') card.dataset.artist = f.key;
+      else card.dataset.original = f.key;
       const cover = (f.cover_group && f.cover_work)
-        ? '<img loading="lazy" src="' + coverUrl(f.cover_group, f.cover_work, (f.cover_mtime || 0) + '-' + (f.cover_pages || 0)) + '" alt="" onerror="this.closest(\'.circle-cover\').classList.add(\'noimg\')">'
-        : '<div class="ph">👤</div>';
+        ? '<img loading="lazy" src="' + coverUrl(f.cover_group, f.cover_work, f.cover_ver) + '" alt="" onerror="this.closest(&apos;.circle-cover&apos;).classList.add(&apos;noimg&apos;)">'
+        : '<div class="ph">' + (lv.kind === 'artist' ? '👤' : lv.kind === 'circle' ? '📦' : lv.kind === 'original' ? '🎴' : '📄') + '</div>';
       card.innerHTML =
-        '<div class="circle-cover">' + cover +
-          '<span class="artist-heart on" data-unfav="' + esc(f.author) + '" title="' + esc(t('取消喜爱')) + '">❤</span>' +
-        '</div>' +
+        '<div class="circle-cover">' + cover + '</div>' +
         '<div class="circle-meta">' +
-          '<div class="circle-name">' + esc(f.author) + '</div>' +
-          '<div class="circle-sub">' + esc(tf('%1 部作品', f.works || 0)) + '</div>' +
+          '<div class="circle-name">' + esc(f.title) + '</div>' +
+          '<div class="circle-sub">' + esc(tf('%1 部 · %2', f.count, t(lv.label))) + '</div>' +
         '</div>';
       frag.appendChild(card);
     }
     grid.appendChild(frag);
-    grid.querySelectorAll('[data-unfav]').forEach(h => h.addEventListener('click', async ev => {
-      ev.stopPropagation();                       // 别让冒泡触发"打开画师档案"
-      const card = h.closest('.circle-card');
-      try {
-        const r = await api('/api/follow/unfollow',
-          { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ author: h.dataset.unfav }) });
-        showToast(r.message || t('已取消喜爱'));
-        if (card) card.remove();
-      } catch (e) { showToast(tf('%1：%2', t('失败'), e.message)); }
-    }));
+    grid.querySelectorAll('.circle-cover').forEach((cc, i) => {
+      cc.insertAdjacentHTML('beforeend', favHeartHtml(lv.kind, shown[i].key));
+    });
+    bindFavHearts(grid);
   };
+  grid.innerHTML = '<div class="panel entry-empty" style="grid-column:1/-1">' + esc(t('加载中…')) + '</div>';
+  grid.innerHTML =
+    '<div class="panel entry-empty" style="grid-column:1/-1; display:none"></div>' +
+    '<div class="ptag" style="grid-column:1/-1">' +
+      '<button class="feed-chip" id="lovedChip">' + esc(t(lv.label)) + '</button>' +
+      '<span style="color:var(--muted);font-size:11px">' + esc(t('点击切换：作品 → 社团 → 画师 → 同人')) + '</span>' +
+      '<input class="region-search" id="lovedSearch" placeholder="' + esc(t('筛选喜爱的内容')) + '" style="max-width:260px;margin-left:auto">' +
+    '</div>';
+  $('#lovedChip').addEventListener('click', () => {
+    const idx = levels.findIndex(l => l.kind === lv.kind);
+    state.lovedKind = levels[(idx + 1) % levels.length].kind;
+    renderLovedView();
+  });
   searchBox.addEventListener('input', paint);
   paint();
 }
+
+/* ---------- 3.5.1 喜爱画师独立视图（#/loved）：右上角「❤ 喜爱」一级入口 ----------
+   数据取 /api/follows（作品数）；卡片沿用首页「全部画师」分区的样式，点 ❤ 直接取消喜爱。
+   原先这里没有入口，要连点 3 次 chip 才切得到。
+   3.7.10：① 新增区域内搜索框（只筛选本页已加载的喜爱画师，与 APP 端同款）；
+   ② 移除左上角「有新 N」计数红点——用户明确该系统不需要红点。 */

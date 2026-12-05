@@ -62,8 +62,8 @@ function renderTag(type, tag, works) {
       const c = (ws.circle && ws.circle.length) ? ws.circle : it.group;
       if (c) cc[c] = (cc[c] || 0) + 1;
     });
-    const aArr = Object.entries(ac).sort((a, b) => b[1] - a[1]);
-    const cArr = Object.entries(cc).sort((a, b) => b[1] - a[1]);
+    const aArr = Object.entries(ac).sort((a, b) => (b[1] - a[1]) || cmpStr(a[0], b[0]));
+    const cArr = Object.entries(cc).sort((a, b) => (b[1] - a[1]) || cmpStr(a[0], b[0]));
     if (aArr.length || cArr.length) {
       xref += '<div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">' +
         aArr.map(([n, c]) => '<span class="tag t-personal clickable" data-type="personal" data-name="' +
@@ -207,7 +207,7 @@ function renderArtist(d) {
     // 3.6.15 需求3：作品卡片不显示本画师标签，只渲染合作画师（personals 已透传全部作者，滤掉自身）
     const others = (w.personals || []).filter(a => a !== d.author);
     const card = makeWorkCard(w.group,
-      { name: w.work, pages: w.pages, hasCover: true, ver: '', personals: others }, true, true);
+      { name: w.work, pages: w.pages, hasCover: true, ver: '', personals: others, wm: w.wm }, true, true);
     if (w.added_at) {
       const tl = document.createElement('div');
       tl.className = 'timeline-date';
@@ -249,9 +249,11 @@ function makeWorkCard(group, w, showGroup, suppressEmptyAuthor) {
   const tags = (w.tags || []).map(t =>
     '<span class="tag t-' + esc(t.type) + ' clickable" data-type="' + esc(t.type) + '" data-name="' + esc(t.name) + '">' + esc(t.name) + '</span>'
   ).join('');
+  // 页脚水印标记：服务端 OCR 扫出来的（jmcomic / 禁漫天堂横幅），只在封面左下角放一枚中性标签
+  const wmBadge = w.wm ? '<span class="wm-badge" title="' + esc(t('内页底部带站点水印，可用「重新获取」换源')) + '">' + esc(t('含水印')) + '</span>' : '';
   card.innerHTML =
     // 封面区：长按 = 唤出操作菜单（data-nocopy 让长按复制不介入，避免两个浮层叠弹）
-    '<div class="cover-wrap" data-nocopy title="' + esc(t('点击阅读；长按唤出操作菜单')) + '">' + cover + pages + rdbadge + '<span class="open-img" title="' + esc(t('阅读器翻页浏览')) + '"><!-- @license lucide-static v0.462.0 - ISC --> <svg class="lucide lucide-book-open" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" > <path d="M12 7v14" /> <path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z" /> </svg></span></div>' +
+    '<div class="cover-wrap" data-nocopy title="' + esc(t('点击阅读；长按唤出操作菜单')) + '">' + cover + pages + rdbadge + wmBadge + favHeartHtml('work', group + '/' + w.name) + '<span class="open-img" title="' + esc(t('阅读器翻页浏览')) + '"><!-- @license lucide-static v0.462.0 - ISC --> <svg class="lucide lucide-book-open" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" > <path d="M12 7v14" /> <path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z" /> </svg></span></div>' +
     '<div class="meta">' +
       '<div class="title" title="' + esc(t('点击阅读全部页面')) + '">' + esc(w.name) + '</div>' +
       '<div class="tag-row card-tags">' + authorTags + groupTag + pendingTag + tags + '</div>' +

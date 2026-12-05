@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
-"""routes/admin.py —— admin 域路由（3.6.53 Stage6 从 app.py 抽出）。
+"""routes/admin.py —— admin 域路由（Stage6 从 app.py 抽出）。
 
 规矩：
-  * **不在本模块 import app**（`python app.py` 会造成二次导入 / 双 Flask 实例）；
-    一律 `h().xxx` 按名解析，保证 monkeypatch 仍然生效。
+  * Stage B：`h().xxx` 已换成**函数内 `import app`**（模块级 import 会与 app.py
+    成环；直接依赖 services.* 会让 `monkeypatch.setattr(app, ...)` 静默失效）。
   * 端点函数保持模块级；ROUTES 与 register() 放在文件末尾。
 """
 import hashlib
@@ -31,22 +31,23 @@ import meta_store as meta
 
 from common import APP_DIR, ensure_dir
 from panel.http import mutating
-from routes.host import h
 
 
 def api_panel_restart():
     """一键重启面板（网页顶部提示条的按钮调用）。新代码自检不过则拒绝重启。"""
-    if not h()._panel_needs_restart():
+    import app
+    if not app._panel_needs_restart():
         return jsonify({"ok": True, "message": "当前运行的就是最新代码，无需重启"})
-    ok, err = h()._validate_fresh_code()
+    ok, err = app._validate_fresh_code()
     if not ok:
         return jsonify({"ok": False, "message": "新代码自检失败，已拒绝重启：" + err}), 500
-    h()._schedule_exec(0.8)
+    app._schedule_exec(0.8)
     return jsonify({"ok": True, "message": "面板正在重启，约 2~3 秒后自动恢复"})
 
 
 def api_import():
     """导入文件（multipart 上传）：文件先落盘临时目录，与分块上传共用同一条处理管线。"""
+    import app
     files = request.files.getlist("files")
     if not files:
         return jsonify({"ok": False, "message": "未收到文件"}), 400
@@ -55,14 +56,14 @@ def api_import():
         paths = [(f.filename or "") for f in files]
     entries, tmps = [], []
     try:
-        os.makedirs(h().UPLOAD_TMP, exist_ok=True)   # 启动清理后目录可能不存在，multipart 必须先建
+        os.makedirs(app.UPLOAD_TMP, exist_ok=True)   # 启动清理后目录可能不存在，multipart 必须先建
         for f, rel in zip(files, paths):
-            fd, tmp = tempfile.mkstemp(prefix="import_", dir=h().UPLOAD_TMP)
+            fd, tmp = tempfile.mkstemp(prefix="import_", dir=app.UPLOAD_TMP)
             os.close(fd)
             f.save(tmp)
             tmps.append(tmp)
             entries.append((FileStorage(open(tmp, "rb"), filename=f.filename), str(rel or ""), tmp))
-        return h()._import_process(entries)
+        return app._import_process(entries)
     finally:
         for e in entries:
             try:
@@ -79,12 +80,13 @@ def api_import():
 def api_upload_chunk():
     """分块上传的单块（救不可靠中继链路）：原始字节 body 落为 part 文件。
     query: upload_id / fid（文件序号）/ idx（块序号）；失败重传同名 part 即覆盖。"""
+    import app
     uid = request.args.get("upload_id", "")
     fid, idx = request.args.get("fid", ""), request.args.get("idx", "")
     if (not re.fullmatch(r"[A-Za-z0-9_-]{4,64}", uid or "")
             or not fid.isdigit() or not idx.isdigit()):
         return jsonify({"ok": False, "message": "参数非法"}), 400
-    d = os.path.join(h().UPLOAD_TMP, uid)
+    d = os.path.join(app.UPLOAD_TMP, uid)
     os.makedirs(d, exist_ok=True)
     data = request.get_data()
     part = os.path.join(d, "%04d_%06d.part" % (int(fid), int(idx)))
@@ -96,22 +98,23 @@ def api_upload_chunk():
 def api_upload_commit():
     """分块上传收尾：按序拼接各文件的 part → 共用导入管线 → 清理会话分块。
 
-    3.6.70 结构：拼接在 `_merge_upload_parts`（缺块时返回错误响应），本函数只管会话校验与清理。
+    结构：拼接在 `_merge_upload_parts`（缺块时返回错误响应），本函数只管会话校验与清理。
     """
+    import app
     body = request.get_json(silent=True) or {}
     uid = str(body.get("upload_id", ""))
     files = body.get("files") or []
     if (not uid or not re.fullmatch(r"[A-Za-z0-9_-]{4,64}", uid)
-            or not os.path.isdir(os.path.join(h().UPLOAD_TMP, uid)) or not isinstance(files, list)):
+            or not os.path.isdir(os.path.join(app.UPLOAD_TMP, uid)) or not isinstance(files, list)):
         return jsonify({"ok": False, "message": "上传会话不存在或无文件"}), 400
-    d = os.path.join(h().UPLOAD_TMP, uid)
+    d = os.path.join(app.UPLOAD_TMP, uid)
     entries = []
     try:
         merged_entries, bad = _merge_upload_parts(d, files)
         if bad:
             return bad
         entries = merged_entries
-        return h()._import_process(entries)
+        return app._import_process(entries)
     finally:
         for e in entries:
             try:
@@ -157,18 +160,19 @@ def api_backup_list():
 
 def api_backup_restore():
     """恢复快照：恢复前自动快照当前（可撤销），随后强制全量重扫。"""
+    import app
     body = request.get_json(silent=True) or {}
     ok, msg = meta.backup_restore(str(body.get("file", "")))
     if not ok:
         return jsonify({"ok": False, "message": msg}), 400
-    h().state.known["ready"] = False                     # 别名/解散/映射可能随快照回退
+    app.state.known["ready"] = False                     # 别名/解散/映射可能随快照回退
     rescanned = True
     try:
-        h().get_library(force=True)
+        app.get_library(force=True)
     except Exception:
         rescanned = False
-        h().log.exception("备份恢复后重扫失败（库内容可能仍是旧的）")
-    h()._lib_touch()
+        app.log.exception("备份恢复后重扫失败（库内容可能仍是旧的）")
+    app._lib_touch()
     if not rescanned:
         # 不得把失败说成成功：重扫没跑起来，库内容仍是恢复前的旧数据
         return jsonify({"ok": True,
@@ -178,9 +182,10 @@ def api_backup_restore():
 
 def api_backup_export():
     """全量元数据 JSON 导出（灾备兜底，可离开本系统）。"""
+    import app
     data = meta.export_json()
     stamp = time.strftime("%Y%m%d_%H%M%S")
-    resp = h().app.response_class(
+    resp = app.app.response_class(
         json.dumps(data, ensure_ascii=False, indent=1),
         mimetype="application/json")
     resp.headers["Content-Disposition"] = f"attachment; filename=meta_export_{stamp}.json"
@@ -189,36 +194,35 @@ def api_backup_export():
 
 def api_export_manifest():
     """导出清单：{name, group, work, size, mtime, pages, circle, personals, bare, tags, kind}。"""
-    w = h().find_work(request.args.get("group", ""), request.args.get("work", ""))
+    import app
+    w = app.find_work(request.args.get("group", ""), request.args.get("work", ""))
     if not w:
         return jsonify({"ok": False, "message": "作品不存在"}), 404
-    size = None
-    if w["kind"] == "archive":
-        try:
-            size = os.path.getsize(w["path"])
-        except OSError:
-            size = None
+    try:
+        size = os.path.getsize(w["path"])
+    except OSError:
+        size = None
     return jsonify({"ok": True,
                     "name": w["name"], "group": request.args.get("group", ""),
                     "work": request.args.get("work", ""),
                     "file": os.path.basename(w["path"]),
                     "size": size, "mtime": w.get("mtime"), "pages": w.get("pages"),
                     "kind": w.get("kind"), "circle": w.get("circle"),
-                    "personals": h()._work_authors(w), "bare": w.get("bare", ""),
+                    "personals": app._work_authors(w), "bare": w.get("bare", ""),
                     "tags": [{"type": t, "name": n} for t, n in w["tags"]],
-                    "downloadable": w["kind"] == "archive"})
+                    # 3.7.124：只剩压缩包作品，一律可导出（原先文件夹作品不可下载）
+                    "downloadable": True})
 
 
 def api_export_file():
     """作品原包下载（保原图，不走低带宽压缩；send_file conditional=True 支持断点续传）。
-    文件夹作品 v1 不支持导出。须过 token 闸门（与 /api/page 一致）。"""
-    w = h().find_work(request.args.get("group", ""), request.args.get("work", ""))
+    须过 token 闸门（与 /api/page 一致）。3.7.124：只剩压缩包作品，无需再判类型。"""
+    import app
+    w = app.find_work(request.args.get("group", ""), request.args.get("work", ""))
     if not w:
         return jsonify({"ok": False, "message": "作品不存在"}), 404
-    if w["kind"] != "archive":
-        return jsonify({"ok": False, "message": "文件夹作品暂不支持导出"}), 400
     ext = os.path.splitext(w["path"])[1].lower()
-    resp = send_file(w["path"], mimetype=h()._EXPORT_MIME.get(ext, "application/octet-stream"),
+    resp = send_file(w["path"], mimetype=app._EXPORT_MIME.get(ext, "application/octet-stream"),
                      conditional=True, as_attachment=True,
                      download_name=os.path.basename(w["path"]))
     return resp
@@ -226,10 +230,11 @@ def api_export_file():
 
 def api_app_version():
     """返回 app_releases/ 内最新 APK 信息（versionCode 取文件名末段数字或默认 0）。"""
+    import app
     best = None
     try:
-        for n in os.listdir(h().APP_RELEASES_DIR):
-            m = h()._APK_VER_RE.match(n)
+        for n in os.listdir(app.APP_RELEASES_DIR):
+            m = app._APK_VER_RE.match(n)
             if not m:
                 continue
             code = int(m.group(4) or 0)
@@ -237,7 +242,7 @@ def api_app_version():
             if best is None or code > best["versionCode"]:
                 best = {"versionName": ver, "versionCode": code,
                         "apkUrl": "/app-releases/" + n, "file": n,
-                        "size": os.path.getsize(os.path.join(h().APP_RELEASES_DIR, n))}
+                        "size": os.path.getsize(os.path.join(app.APP_RELEASES_DIR, n))}
     except OSError:
         pass
     return jsonify({"ok": True, "latest": best})
@@ -245,66 +250,41 @@ def api_app_version():
 
 def api_app_release_download(name):
     """下载 APK（受 token 闸门保护；文件名白名单校验，仅允许 app_releases 内的 .apk）。"""
+    import app
     if "/" in name or ".." in name or not name.lower().endswith(".apk"):
         return jsonify({"ok": False, "message": "非法文件名"}), 400
-    return send_from_directory(h().APP_RELEASES_DIR, name, as_attachment=True)
-
-
-def _apply_safe_covers(body):
-    """内测模式开关（3.6.161；3.6.162 改为各端独占）。返回 True = 本次**只**切了这一个开关。
-
-    调用方据此提前返回：这个开关不碰文库数据，不该顺带触发 _lib_touch 的全库重扫。
-    必须用 `in body` 判——关掉时值是 False，`if body.get(...)` 会让"关"永远不生效。
-
-    改哪一端：
-      * body 带 `safe_covers_scope`（"web" / "app"）→ 只改那一端；
-      * 不带 → 两端一起改。3.6.162 之前的网页与 APP 都是这么调的，必须保持可用，
-        否则老客户端一点开关就把另一端的设置也带走。
-    """
-    if "safe_covers" not in body:
-        return False
-    on = common._truthy(body["safe_covers"])
-    cur = common._norm_safe_covers(h().CFG.get("safe_covers"))
-    scope = str(body.get("safe_covers_scope") or "").strip().lower()
-    if scope in common.SAFE_COVERS_SCOPES:
-        cur[scope] = on
-    else:
-        cur = {k: on for k in common.SAFE_COVERS_SCOPES}
-    h().CFG["safe_covers"] = cur
-    return not any(k in body for k in ("root", "name", "port", "originals"))
+    return send_from_directory(app.APP_RELEASES_DIR, name, as_attachment=True)
 
 
 def api_config_post():
+    import app
     body = request.get_json(silent=True) or {}
-    if _apply_safe_covers(body):
-        h().save_config(h().CFG)
-        return jsonify(h().config_payload())
     if body.get("root"):
         r = os.path.abspath(os.path.expanduser(str(body["root"]).strip().strip('"').strip("'")))
         if not os.path.isdir(r):
             return jsonify({"ok": False, "message": "目录不存在：" + r}), 400
-        h().CFG["root"] = r
+        app.CFG["root"] = r
     if body.get("name"):
         name = str(body["name"]).strip()
         if name:
-            h().CFG["name"] = name
+            app.CFG["name"] = name
     if isinstance(body.get("port"), int) and 0 < body["port"] < 65536:
-        h().CFG["port"] = body["port"]
+        app.CFG["port"] = body["port"]
     if "originals" in body and isinstance(body["originals"], list):
-        h().CFG["originals"] = [str(x).strip() for x in body["originals"] if str(x).strip()]
-        h().save_config(h().CFG)
-        h()._reload_originals()
-        # 3.6.19：manual original 标签不再被 sync_scan 自动清理 → 词条库删词条
+        app.CFG["originals"] = [str(x).strip() for x in body["originals"] if str(x).strip()]
+        app.save_config(app.CFG)
+        app._reload_originals()
+        # manual original 标签不再被 sync_scan 自动清理 → 词条库删词条
         # 必须显式清库，否则分区永不消失（词条库与 zone 脱节）。
-        for stale in meta.originals_stale_names(h().state.originals):
+        for stale in meta.originals_stale_names(app.state.originals):
             meta.originals_remove(stale)
     else:
-        h().save_config(h().CFG)      # CFG 含从 config.json 读回的 originals/ignore_files，不会被抹掉
-    h()._lib_touch()                             # 强制重新扫描
-    return jsonify(h().config_payload())
+        app.save_config(app.CFG)      # CFG 含从 config.json 读回的 originals/ignore_files，不会被抹掉
+    app._lib_touch()                             # 强制重新扫描
+    return jsonify(app.config_payload())
 
 def api_rotate_token():
-    """轮换主访问令牌（3.6.145）。
+    """轮换主访问令牌。
 
     用途：怀疑令牌泄露时**当场止损**，不必手改 `config.json` 再重启面板。
 
@@ -314,9 +294,10 @@ def api_rotate_token():
     新令牌只在响应里出现一次（之后只存在于 `config.json`，要本地才看得到），
     前端必须提示用户保存。
     """
+    import app
     new_token = "bks-" + secrets.token_hex(12)
-    h().CFG["token"] = new_token
-    h().save_config(h().CFG)
+    app.CFG["token"] = new_token
+    app.save_config(app.CFG)
     return jsonify({"ok": True, "token": new_token})
 
 

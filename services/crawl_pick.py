@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
-"""services/crawl_pick.py —— 勾选作品 → 下载 → 落收件箱（3.7.54；3.6.163 改为不再自动入库）。
+"""services/crawl_pick.py —— 勾选作品 → 下载 → 落收件箱（改为不再自动入库）。
 
 每个 aid 走三步：
   1. `download_one` 把压缩包下到收件箱（复用既有直链候选 / 断点续传 / 三道校验）；
   2. `_inbox_sync()` 登记，让收件箱立刻能看到这一项；
   3. **到此为止**——`_inbox_confirm_one` 不再自动调用。
 
-3.6.163 之前是"下载完直接确认入库、社团/原作检索时还会强制归到该社团"。用户要求
+是"下载完直接确认入库、社团/原作检索时还会强制归到该社团"。用户要求
 改成先落收件箱：下载是机械动作，归到哪个社团却该由人看一眼再定——自动入库会把
 "下都下来了但没想好归哪"的东西硬塞进文库，事后还得再搬一次。
 
@@ -14,7 +14,7 @@
 这一条写在 `docs/` 与 CHANGELOG 里，避免被当成回归。
 
 为什么跑在**本进程的线程**而不是子进程：入库要动 `state` / 收件箱 / 元数据库，
-子进程会带出第二份状态（与 `h()` 的前提冲突，见 `docs/architecture.md` §6）。
+子进程会带出第二份状态（与"全仓共用一份 app 状态"的前提冲突，见 `docs/architecture.md` §6）。
 下载是 I/O 密集，GIL 在 I/O 期间释放，线程足够；且进度可直接回给接口。
 
 取消只能"排到下一个之前"，正在传输的那一部会下完——不半途杀线程（会留下 .part 残包）。
@@ -23,13 +23,13 @@ import os
 import threading
 import time
 
-from common import crawl_log as log    # 3.6.156：services 层零 crawlers 顶层依赖
-from panel.host import h
+from common import crawl_log as log    # services 层零 crawlers 顶层依赖
+from common import humanize_net_error
 from services import crawl_probe_sites as sites
 from services.crawl_probe import KINDS
 
 _LOCK = threading.Lock()
-# 3.7.56：进度版本号——前端/APP 据此判断"有没有状态变化"（状态流转才 +1，
+# 进度版本号——前端/APP 据此判断"有没有状态变化"（状态流转才 +1，
 # 字节进度不抬版本号：它每 0.5s 就变，抬了反而让"变了才重绘"失效）。
 # 每次作品状态流转 +1（起任务/开始下载/入库/失败/取消/收尾）。
 _REV = [0]
@@ -56,7 +56,7 @@ def _new_job(term, kind, picks, site):
         "started": time.time(), "finished": 0, "cancel": False, "message": "准备中…",
         "items": [{"aid": p["aid"], "title": p.get("title", ""), "state": "queued", "msg": "",
                    "bytes": 0, "bytes_total": 0, "token": p.get("token", ""),
-                   "cover": p.get("cover", "")}     # 3.6.111：看板封面卡（picks 自带代理地址）
+                   "cover": p.get("cover", "")}     # 看板封面卡（picks 自带代理地址）
                   for p in picks],
     })
     _REV[0] += 1                  # 已在 _LOCK 内（pick_start 调用本函数时持锁）
@@ -200,7 +200,8 @@ def _set_bytes(it, got, total):
 
 def _download(site, domain, aid, title, token="", on_progress=None):
     """按站点分派下载器。wnacg 走既有的直链/域名兜底与字节回调；
-    JM/N站/E站走各自整本下载（3.6.112 起 N站/E站带字节进度，JM 库不支持回调）。"""
+    JM/N站/E站走各自整本下载（ N站/E站带字节进度，JM 库不支持回调）。"""
+    import app
     if site == "jmcomic":
         return sites.download("jmcomic", aid, title, on_progress=on_progress)
     if site == "nhentai":
@@ -210,15 +211,16 @@ def _download(site, domain, aid, title, token="", on_progress=None):
     # wnacg：域名不可用时再试一次候选域名
     from crawlers.wnacg_download import download_one
     from crawlers.wnacg_search import _domain_candidates
-    os.makedirs(h()._inbox_dir(), exist_ok=True)      # 首次使用时收件箱目录可能还没建
+    os.makedirs(app._inbox_dir(), exist_ok=True)      # 首次使用时收件箱目录可能还没建
     d = domain or ""
     for cand in ([d] if d else []) + _domain_candidates(d):
         try:
-            dest, err = download_one(cand, aid, h()._inbox_dir(), title or ("aid%s" % aid),
+            dest, err = download_one(cand, aid, app._inbox_dir(), title or ("aid%s" % aid),
                                      on_progress=on_progress)
         except Exception as e:
             log("勾选爬取：aid=%s 下载异常 %s %s" % (aid, type(e).__name__, str(e)[:70]))
-            dest, err = None, f"{type(e).__name__} {str(e)[:80]}"
+            # 原文进日志；给界面的只留一句人话（这里是"联网获取"失败提示的来源）
+            dest, err = None, humanize_net_error(e)
         if dest:
             return dest, None
         if err and "下载页未解析出直链" not in err:
@@ -227,7 +229,7 @@ def _download(site, domain, aid, title, token="", on_progress=None):
 
 
 def _inbox_only(dest):
-    """只把文件登记进收件箱，**不自动入库**（3.6.163）。返回 (ok, 文案)。
+    """只把文件登记进收件箱，**不自动入库**。返回 (ok, 文案)。
 
     用户明确要求：搜索下载器下回来的东西先落收件箱，由人看过、确认社团再入库。
     自动入库会把"下都下来了、但还没想好归哪"的作品直接塞进文库——收件箱本来
@@ -236,10 +238,11 @@ def _inbox_only(dest):
     **持 SCAN_LOCK**：`/api/inbox/sync` 会改收件箱登记表，与用户同时点
     "确认入库"/触发重扫的请求必须串行。RLock 可重入，内部再取不冲突。
     """
-    with h().SCAN_LOCK:
-        h()._inbox_sync()
+    import app
+    with app.SCAN_LOCK:
+        app._inbox_sync()
         ap = os.path.abspath(dest)
-        it = next((x for x in h().meta.inbox_list()
+        it = next((x for x in app.meta.inbox_list()
                    if os.path.abspath(x["src"]) == ap), None)
         if not it:
             return False, "已下载，但收件箱里找不到该文件"
@@ -249,10 +252,11 @@ def _inbox_only(dest):
 def _after_all():
     """全部完成后重扫一次。
 
-    3.6.163 起下载只进收件箱、不入库，所以这一步**不会**让新作品出现在分区里；
+    下载只进收件箱、不入库，所以这一步**不会**让新作品出现在分区里；
     留着是因为同一轮里用户可能同时在网页确认了别的收件项，重扫能把它们带出来。
     """
+    import app
     try:
-        h().get_library(force=True)
+        app.get_library(force=True)
     except Exception as e:
         log("勾选爬取：收尾重扫失败（文件已入库，重启/手动重扫后可见）：%s" % str(e)[:80])

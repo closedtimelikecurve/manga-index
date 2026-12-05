@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""services/meta_artist.py —— 画师/社团的别名、关注清单与 key 迁移（3.6.84 从 meta_store 拆出）。
+"""services/meta_artist.py —— 画师/社团的别名、关注清单与 key 迁移（从 meta_store 拆出）。
 
 这一支线覆盖三类互相咬合的事实：
   * **别名**：笔名 / 社团 / 原作三张 alias→canonical 表，带模块级缓存；
@@ -16,7 +16,7 @@ import time
 
 import meta_store as meta
 
-_KEY_TABLES = ("work_authors", "work_tags", "reading", "ratings", "collection_items")
+_KEY_TABLES = ("work_authors", "work_tags", "reading", "ratings", "favorites")
 
 
 # ---------------------------------------------------------------
@@ -60,6 +60,10 @@ def merge_circles(old, new):
         c.execute("INSERT OR IGNORE INTO circles(name) VALUES(?)", (new,))
         _rename_key_prefix(c, "works", old, new)
         c.execute("UPDATE OR IGNORE works SET group_name=? WHERE group_name=?", (new, old))
+        # 作品的**社团归属字段**也要跟随。只迁 group_name 不够——重扫时
+        # `_scan_collect` 按 `works.circle` 重建社团册，旧名会立刻复活成一个"0 部作品"
+        # 的幽灵社团，而搬过去的作品在目标社团页里一部都不显示（circle 仍指着旧名）。
+        c.execute("UPDATE works SET circle=? WHERE circle=?", (new, old))
         c.execute("DELETE FROM works WHERE group_name=?", (old,))
         for t in _KEY_TABLES:
             _rename_key_prefix(c, t, old, new)
@@ -118,9 +122,8 @@ def forget_work(key):
     """作品被删除（直接删除，不再进回收站）时清掉其全部 DB 痕迹（含用户附加事实——删除是显式意图）。"""
     with meta._LOCK:
         c = meta._connect()
-        for t in ("works", "work_authors", "work_tags", "reading", "ratings"):
+        for t in ("works", "work_authors", "work_tags", "reading", "ratings", "favorites"):
             c.execute("DELETE FROM %s WHERE key=?" % t, (key,))
-        c.execute("DELETE FROM collection_items WHERE key=?", (key,))
         c.commit()
         meta._fts_rebuild(c)
         c.commit()
@@ -142,7 +145,7 @@ def author_aliases():
 
 
 def circle_aliases():
-    """3.6.11 社团别名表（alias → canonical）。"""
+    """社团别名表（alias → canonical）。"""
     with meta._LOCK:
         if meta._C_CIRCLE_ALIASES is None:
             try:
@@ -155,7 +158,7 @@ def circle_aliases():
 
 
 def original_aliases():
-    """3.6.19 原作别名表（alias → canonical）：变体写法归并到规范原作名。"""
+    """原作别名表（alias → canonical）：变体写法归并到规范原作名。"""
     with meta._LOCK:
         if meta._C_ORIGINAL_ALIASES is None:
             try:
@@ -168,7 +171,7 @@ def original_aliases():
 
 
 def _fold_original(name):
-    """原作名沿别名链折叠到终点（3.6.41，visited 防环）。
+    """原作名沿别名链折叠到终点（visited 防环）。
 
     与 app._fold_alias_chain 同规则，但 meta_store 不能 import app（循环依赖），
     故在数据层留一份薄实现——**两处必须同步**（本项目反复踩过"同一规则只改一处"）。
@@ -184,7 +187,7 @@ def _fold_original(name):
 
 def upsert_alias(alias, canonical, kind="author"):
     """kind: 'author' 笔名别名 | 'circle' 社团别名 | 'original' 原作别名
-    （3.6.11 起三类共用同一套语义；original 于 3.6.19 新增）。"""
+    （三类共用同一套语义；original 于 新增）。"""
     table = {"circle": "circle_aliases", "original": "original_aliases"}.get(
         kind, "author_aliases")
     with meta._LOCK:
@@ -279,7 +282,7 @@ def follow_touch(author, ts):
 def works_by_author(author):
     """某画师（正名）跨社团全部作品，按入库时间倒序。
 
-    3.6.151：多带一个 `size`（works 表早有该列，只是没下发）——画师页「按文件大小」
+    多带一个 `size`（works 表早有该列，只是没下发）——画师页「按文件大小」
     排序要用它查重。"""
     with meta._LOCK:
         c = meta._connect()
@@ -299,7 +302,7 @@ def authors_of(key):
 
 
 def originals_of(key):
-    """某作品的原作标签（3.7.51）：卡片/续读/画师页都要显示——原作标签此前只在
+    """某作品的原作标签：卡片/续读/画师页都要显示——原作标签此前只在
     原作分区页渲染，因为只有那边的数据带 tags。按名称升序，稳定。"""
     with meta._LOCK:
         c = meta._connect()

@@ -4,7 +4,7 @@
 与 crawl_jm_ids.py（JM索引爬取：ID→标题→wnacg 搜索下载）互为补充：直连模式
 **不经过 wnacg**，wnacg 没有转载也能拿。
 
-吃两个清单（3.6.7 起为直连模式独占，不再与 wnacg/jm 索引模式共用）：
+吃两个清单（为直连模式独占，不再与 wnacg/jm 索引模式共用）：
   * pending_jmdl_titles.txt —— 标题词条（与 wnacg 主爬同格式），走 JM 站内搜索匹配后下载
   * pending_jmdl_ids.txt   —— 纯数字车号，直接下载
 命令行等价：--titles pending_jmdl_titles.txt --list pending_jmdl_ids.txt（可单独给其一）。
@@ -34,7 +34,7 @@ import time
 import zipfile
 
 sys.dont_write_bytecode = True
-# 3.6.46：脚本收进 crawlers/ 包 —— _app（程序根）供 import common，
+# 脚本收进 crawlers/ 包 —— _app（程序根）供 import common，
 # 本目录供兄弟脚本互相 import；两者都要在 sys.path 上（作为包导入 / 直接运行都成立）。
 _HERE = os.path.dirname(os.path.abspath(__file__))
 APP_DIR = os.path.dirname(_HERE)          # <文库根>/_app：config / 清单 / _inbox 的基准
@@ -52,7 +52,7 @@ from crawlers.wnacg_base import utf8_console
 utf8_console()
 
 JM_STATE_FILE = os.path.join(common.STATE_DIR, "crawl_state_jmdl.json")   # 3.7 Stage3：归入 _app/_state/
-# 3.6.7 兼容继承：直连任务的断点 state 此前叫 crawl_state_jm.json（与面板 jm 索引模式
+# 兼容继承：直连任务的断点 state 此前叫 crawl_state_jm.json（与面板 jm 索引模式
 # 显示口径混用），改名后首次启动把旧文件接过来，避免已下载词条被重下
 _JM_STATE_LEGACY = os.path.join(common.STATE_DIR, "crawl_state_jm.json")
 if os.path.exists(_JM_STATE_LEGACY) and not os.path.exists(JM_STATE_FILE):
@@ -73,12 +73,12 @@ def _load_state():
         if isinstance(d, dict) and isinstance(d.get("done"), dict):
             d.setdefault("failed", {})
             return d
-        print("[警告] 断点文件结构不符合预期，按空状态开始（会重爬）：%%s" % JM_STATE_FILE, flush=True)
+        print("[警告] 断点文件结构不符合预期，按空状态开始（会重爬）：%s" % JM_STATE_FILE, flush=True)
     except FileNotFoundError:
         pass                                     # 首次运行：没有断点是正常的
     except Exception as e:
         # 损坏的断点绝不能静默丢弃：用户看到"怎么又从第 1 个开始了"却查不到原因
-        print("[警告] 断点文件读取失败，按空状态开始（会重爬）：%%s ｜ %%s: %%s"
+        print("[警告] 断点文件读取失败，按空状态开始（会重爬）：%s ｜ %s: %s"
               % (JM_STATE_FILE, type(e).__name__, e), flush=True)
     return {"done": {}, "failed": {}}
 
@@ -198,7 +198,7 @@ def _zip_pages(pages, zpath, root):
 
 
 def _build_progress_downloader_cls(base, on_progress):
-    """3.6.113：包一层 JmDownloader，覆写 after_image（每张图落盘时触发）——
+    """包一层 JmDownloader，覆写 after_image（每张图落盘时触发）——
     累计落盘字节 → on_progress(累计字节, 0)，供搜索下载器/清单下载器看板实时显示。
     经库 API `download_album(id, option, downloader=类)` 按次注入，不碰全局
     downloader 注册表（并发任务互不串线）。"""
@@ -225,12 +225,12 @@ def _build_progress_downloader_cls(base, on_progress):
 
 def _download_album(jmcomic, JmOption, aid, title, on_progress=None):
     """下载 aid 整本并打包到收件箱，返回 (zip 路径, 页数)。
-    3.6.113：on_progress 存在时经库 API 注入进度 downloader（after_image 粒度），
+    on_progress 存在时经库 API 注入进度 downloader（after_image 粒度），
     看板据此实时显示下载量；不传走原路（零开销）。"""
     tmp_dir = os.path.join(TMP_ROOT, str(aid))
     shutil.rmtree(tmp_dir, ignore_errors=True)
     try:
-        # 3.6.157：统一配置（并发 6 / 重试 12）。默认 30 并发打本地代理会导致
+        # 统一配置（并发 6 / 重试 12）。默认 30 并发打本地代理会导致
         # 部分图片连接被丢弃 → PartialDownloadFailedException，整本判失败。
         opt = ids_common.make_jm_option()
         opt.dir_rule.base_dir = tmp_dir

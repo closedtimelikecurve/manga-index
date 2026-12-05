@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""migrations/modes.py —— 三种整理模式的实现（3.6.78 从 migrate.py 拆出）。
+"""migrations/modes.py —— 三种整理模式的实现（从 migrate.py 拆出）。
 
 模式二 `dissolve_hanhua`：解散汉化组目录
 模式三 `normalize_names`：批量规范化文件名

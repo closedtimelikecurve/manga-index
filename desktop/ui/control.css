@@ -1,0 +1,305 @@
+/* 控制台配色直接抄面板的 :root 变量（static/style.css:532），换主题时两处观感一致 */
+:root{
+  --bg:#08060f; --panel:#140f22; --panel2:#1c1433; --line:#3a2a5c;
+  --text:#f2eefa; --muted:#9a8fb8;
+  --accent:#ff3df2; --accent2:#b06bff;
+  --ok:#6cff9b; --warn:#ffd600; --bad:#e8515c;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{
+  background:
+    radial-gradient(1100px 550px at 75% -10%, color-mix(in srgb, var(--accent2) 12%, transparent), transparent 60%),
+    radial-gradient(900px 500px at 5% 108%, color-mix(in srgb, var(--accent) 9%, transparent), transparent 60%),
+    var(--bg);
+  color:var(--text);
+  font:14px/1.55 system-ui,-apple-system,"Segoe UI","Microsoft YaHei","PingFang SC",sans-serif;
+  -webkit-user-select:none; user-select:none;
+}
+.hidden{display:none !important}
+#app{display:flex; height:100%}
+
+/* ---------- 左栏 ---------- */
+#side{
+  width:268px; flex:0 0 268px; display:flex; flex-direction:column;
+  border-right:1px solid var(--line);
+  background:color-mix(in srgb, var(--panel) 78%, transparent);
+}
+.brand{padding:18px 18px 12px; border-bottom:1px solid var(--line)}
+.brand-name{font-size:20px; font-weight:700; letter-spacing:.5px}
+.brand-sub{font-size:12px; color:var(--muted); margin-top:3px}
+.list{flex:1; overflow-y:auto; padding:10px}
+.item{
+  display:block; width:100%; text-align:left; cursor:pointer;
+  padding:10px 12px; margin-bottom:8px; border-radius:10px;
+  border:1px solid transparent; background:var(--panel2); color:var(--text);
+  font:inherit;
+}
+.item:hover{border-color:color-mix(in srgb, var(--accent2) 45%, transparent)}
+.item.on{border-color:var(--accent); background:color-mix(in srgb, var(--accent) 12%, var(--panel2))}
+.item .row1{display:flex; align-items:center; gap:8px}
+.item .name{font-weight:600; flex:1}
+.item .port{font-size:12px; color:var(--muted); font-variant-numeric:tabular-nums}
+.item .desc{font-size:11px; color:var(--muted); margin-top:5px; line-height:1.45}
+.dot{width:8px; height:8px; border-radius:50%; flex:0 0 8px; background:var(--muted)}
+.dot.running{background:var(--ok); box-shadow:0 0 6px var(--ok)}
+.dot.starting{background:var(--warn)}
+.dot.foreign{background:var(--bad)}
+.dot.stopped{background:#4b4360}
+
+.side-foot{padding:12px 14px; border-top:1px solid var(--line)}
+.verdict{font-size:12px; color:var(--muted); margin-bottom:9px; line-height:1.5}
+/* 设置与刷新并排：两粒都小，单独一行会把左栏底部撑高，日志区就少一行 */
+.foot-btns{display:flex; gap:8px}
+.foot-btns button{flex:1; padding:6px 10px; font-size:12px}
+
+/* ---------- 右栏 ---------- */
+#main{flex:1; display:flex; flex-direction:column; min-width:0; padding:20px 24px}
+.head{display:flex; align-items:flex-start; gap:14px; margin-bottom:14px}
+.head h1{font-size:21px; font-weight:700}
+.sub{font-size:12px; color:var(--muted); margin-top:4px}
+.badge{
+  margin-left:auto; font-size:12px; padding:4px 12px; border-radius:999px;
+  border:1px solid var(--line); background:var(--panel2); white-space:nowrap;
+}
+.badge.running{color:var(--ok); border-color:color-mix(in srgb, var(--ok) 45%, transparent)}
+.badge.starting{color:var(--warn); border-color:color-mix(in srgb, var(--warn) 45%, transparent)}
+.badge.foreign{color:var(--bad); border-color:color-mix(in srgb, var(--bad) 45%, transparent)}
+
+.notice{
+  font-size:12px; color:var(--muted); line-height:1.6;
+  border-left:3px solid color-mix(in srgb, var(--accent2) 60%, transparent);
+  background:color-mix(in srgb, var(--panel2) 70%, transparent);
+  padding:9px 12px; border-radius:0 8px 8px 0; margin-bottom:14px;
+}
+
+.actions{display:flex; gap:9px; flex-wrap:wrap; margin-bottom:14px}
+button{
+  font:inherit; padding:7px 16px; border-radius:9px; cursor:pointer;
+  border:1px solid var(--line); background:var(--panel2); color:var(--text);
+}
+button:hover:not(:disabled){border-color:var(--accent); color:var(--accent)}
+button:disabled{opacity:.45; cursor:not-allowed}
+button.primary{
+  background:linear-gradient(90deg,var(--accent),var(--accent2));
+  border:none; color:#fff; font-weight:700;
+}
+button.primary:hover:not(:disabled){filter:brightness(1.1); color:#fff}
+button.danger{color:#ffb3b8; border-color:color-mix(in srgb, var(--bad) 50%, transparent)}
+button.danger:hover:not(:disabled){border-color:var(--bad); color:var(--bad)}
+button.ghost{background:transparent}
+
+.meta{display:flex; gap:8px; flex-wrap:wrap; font-size:12px; color:var(--muted); margin-bottom:12px}
+.meta span{border:1px solid var(--line); border-radius:999px; padding:3px 11px; background:var(--panel)}
+.meta span b{color:var(--text); font-weight:600}
+
+/* ---------- 日志 ---------- */
+.logs{flex:1; display:flex; flex-direction:column; min-height:0}
+.logs-head{
+  display:flex; align-items:center; gap:10px; margin-bottom:7px;
+  font-size:12px; color:var(--muted);
+}
+.path{font-size:11px; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.log{
+  flex:1; overflow:auto; margin:0; padding:12px 14px;
+  border:1px solid var(--line); border-radius:10px; background:#05040a;
+  font:12px/1.65 "Cascadia Mono","Consolas",monospace; white-space:pre-wrap; word-break:break-all;
+  -webkit-user-select:text; user-select:text;
+}
+
+/* ---------- toast ---------- */
+.toast{
+  position:fixed; left:50%; bottom:26px; transform:translateX(-50%);
+  max-width:70vw; padding:10px 18px; border-radius:10px; font-size:13px;
+  background:var(--panel2); color:var(--text);
+  border:1px solid var(--line); box-shadow:0 6px 26px rgba(0,0,0,.5);
+}
+.toast.ok{border-color:color-mix(in srgb, var(--ok) 55%, transparent)}
+.toast.bad{border-color:color-mix(in srgb, var(--bad) 55%, transparent)}
+
+/* ---------- 角色徽章（右上角那个可点的按钮） ---------- */
+.brand-row{display:flex; align-items:center; gap:10px}
+.brand-row .brand-name{flex:1}
+button.role{
+  padding:3px 11px; font-size:11px; border-radius:999px; letter-spacing:.4px;
+}
+button.role.user{color:var(--muted)}
+button.role.dev{
+  color:#1a0d20; font-weight:700; border:none;
+  background:linear-gradient(90deg,var(--accent),var(--accent2));
+}
+
+/* ---------- 开发者面板 ---------- */
+.dev{
+  flex:0 0 auto; margin-top:16px;
+  border:1px solid var(--line); border-radius:11px;
+  background:color-mix(in srgb, var(--panel) 80%, transparent);
+}
+.dev-head{display:flex; align-items:center; gap:14px; padding:10px 14px; border-bottom:1px solid var(--line)}
+.dev-title{font-size:12px; font-weight:700; color:var(--accent2); letter-spacing:.6px}
+.tabs{display:flex; gap:6px; margin-left:auto; flex-wrap:wrap}
+button.tab{
+  padding:4px 12px; font-size:12px; border-radius:999px;
+  border:1px solid transparent; background:transparent; color:var(--muted);
+}
+button.tab:hover:not(:disabled){border-color:var(--line); color:var(--text)}
+button.tab.on{background:var(--panel2); border-color:var(--accent); color:var(--accent)}
+.pane{padding:13px 14px; max-height:280px; overflow-y:auto}
+.pane .row{display:flex; gap:10px; align-items:flex-start; margin-bottom:11px}
+.pane label{font-size:12px; color:var(--muted); flex:0 0 96px; padding-top:6px}
+.pane .field{flex:1; min-width:0}
+.pane input[type=text], .pane input[type=password], .pane textarea{
+  width:100%; font:12px/1.6 "Cascadia Mono","Consolas",monospace;
+  padding:6px 9px; border-radius:8px; border:1px solid var(--line);
+  background:#05040a; color:var(--text);
+  -webkit-user-select:text; user-select:text;
+}
+.pane textarea{resize:vertical; min-height:56px}
+.pane .tip{font-size:11px; color:var(--muted); margin-top:4px; line-height:1.5}
+.pane .btns{display:flex; gap:8px; margin-top:4px; flex-wrap:wrap}
+.pane .btns button{padding:5px 13px; font-size:12px}
+.pane table{width:100%; border-collapse:collapse; font-size:12px}
+.pane th, .pane td{text-align:left; padding:6px 8px; border-bottom:1px solid color-mix(in srgb, var(--line) 55%, transparent)}
+.pane th{color:var(--muted); font-weight:500; font-size:11px}
+.pane td.tight{white-space:nowrap}
+.pane .mono{font-family:"Cascadia Mono","Consolas",monospace; font-size:11px; -webkit-user-select:text; user-select:text}
+.pane .empty{font-size:12px; color:var(--muted); padding:6px 0}
+.pane select{
+  font:12px inherit; padding:5px 8px; border-radius:7px;
+  border:1px solid var(--line); background:#05040a; color:var(--text);
+}
+.pill{font-size:10px; padding:2px 8px; border-radius:999px; border:1px solid var(--line); color:var(--muted)}
+.pill.dev{color:var(--accent); border-color:color-mix(in srgb, var(--accent) 50%, transparent)}
+
+/* ---------- 遮罩对话框 ---------- */
+.mask{
+  position:fixed; inset:0; display:flex; align-items:center; justify-content:center;
+  background:rgba(4,3,10,.72); backdrop-filter:blur(3px); z-index:50;
+}
+.dlg{
+  width:380px; max-width:88vw; padding:20px 22px;
+  border-radius:14px; border:1px solid var(--line);
+  background:var(--panel); box-shadow:0 18px 60px rgba(0,0,0,.68);
+}
+.dlg h2{font-size:16px; margin-bottom:9px}
+.dlg .hint{font-size:12px; color:var(--muted); line-height:1.65; margin-bottom:12px}
+.dlg .err{font-size:12px; color:var(--bad); min-height:17px; margin-top:6px}
+.dlg input{
+  width:100%; font:14px/1.5 inherit; padding:8px 11px; border-radius:9px;
+  border:1px solid var(--line); background:#05040a; color:var(--text);
+  -webkit-user-select:text; user-select:text;
+}
+/* 口令框 + 眼睛键：输入框右侧留出 38px 给按钮，按钮绝对定位贴在上头。
+   眼睛键用 aria-pressed 表示"当前是明文"，换图标由 JS 改 textContent。 */
+.dlg-field{position:relative}
+.dlg-field input{padding-right:42px}
+.dlg .eye{
+  position:absolute; right:6px; top:50%; transform:translateY(-50%);
+  width:30px; height:28px; padding:0; line-height:1; font-size:14px;
+  display:flex; align-items:center; justify-content:center;
+  border:1px solid transparent; border-radius:7px;
+  background:transparent; color:var(--muted); cursor:pointer;
+}
+.dlg .eye:hover{color:var(--text); border-color:var(--line)}
+.dlg .eye[aria-pressed="true"]{color:var(--accent)}
+.dlg-foot{display:flex; gap:9px; justify-content:flex-end; margin-top:14px}
+.dlg-foot .spacer{flex:1}
+
+/* ---------- 设置面板 ----------
+   比口令框宽一倍：里面是"标题 + 一行控件"的分组列表，380px 会把色板和说明挤成竖排。
+   高度交给 .set-body 自己滚，footer 永远贴底——恢复默认在左、保存取消在右，
+   是唯一一处左侧按钮，因为它和"保存"不是一类动作（重置 vs 提交）。 */
+.dlg.wide{
+  width:560px;
+  /* `vw`/`vh` 不随 zoom 变，但盒子会被 zoom 放大，所以这两处要反算：
+     不除 `--z` 的话，130% 缩放下 `86vh` 实际占 111.8% 视口，对话框上下都被切掉
+     （第一版就是这么露的：标题「设置」只剩半行）。`--z` 由 settings.js 写入。 */
+  max-width:calc(92vw / var(--z, 1));
+  max-height:calc(86vh / var(--z, 1));
+  display:flex; flex-direction:column;
+}
+.dlg.wide .hint{margin-bottom:10px}
+.set-body{flex:1; min-height:0; overflow-y:auto; margin:0 -4px; padding:0 4px}
+.set-group{margin-bottom:14px}
+.set-group h3{
+  font-size:11px; font-weight:700; letter-spacing:.8px; color:var(--accent2);
+  margin-bottom:8px; padding-bottom:5px; border-bottom:1px solid var(--line);
+}
+.set-body .row{display:flex; gap:10px; align-items:flex-start; margin-bottom:10px}
+/* 只挑「行首那格标签」：下面的 .check 也是 <label>，用松选择器会把复选框行
+   一起按 78px 定宽压扁（这一条是真踩过的，改窄窗口才看得出来） */
+.set-body .row>label{font-size:12px; color:var(--muted); flex:0 0 78px; padding-top:6px}
+.set-body .field{flex:1; min-width:0}
+.set-body input[type=text]{
+  width:100%; font:12px/1.6 "Cascadia Mono","Consolas",monospace;
+  padding:6px 9px; border-radius:8px; border:1px solid var(--line);
+  background:#05040a; color:var(--text);
+  -webkit-user-select:text; user-select:text;
+}
+.set-body .tip{font-size:11px; color:var(--muted); margin-top:4px; line-height:1.5}
+/* 警告色只给"这条设置没生效/不可用"的说明用。设置面板里最容易出的事故就是
+   "勾了以为生效了"，警告块没有颜色区分的话和普通提示长得一模一样。 */
+.set-body .tip.warn{color:var(--warn); border-left:2px solid var(--warn); padding-left:7px}
+.set-body .tip code{
+  font:10px/1.5 "Cascadia Mono","Consolas",monospace; color:var(--text);
+  background:#05040a; padding:1px 5px; border-radius:4px; word-break:break-all;
+}
+.set-body .btns{display:flex; gap:8px; margin-top:6px; flex-wrap:wrap}
+.set-body .btns button{padding:5px 13px; font-size:12px}
+
+/* 色板：grid 而不是 flex-wrap。六个色块必须铺满整行——用 flex-wrap 时
+   第 5 个换行、右侧留一条空白，看起来像少放了一个色（第一版就是这个毛病）。
+   `auto-fill` + 62px 下限：560px 的对话框减去标签与内边距后约 428px，
+   6×62+5×7=407 放得下，缩放/长名字也不会把最后一格挤掉。 */
+.swatches{display:grid; grid-template-columns:repeat(auto-fill,minmax(62px,1fr)); gap:7px}
+.swatch{
+  min-width:0; padding:0; border-radius:9px; overflow:hidden;
+  border:1px solid var(--line); background:transparent; cursor:pointer;
+}
+.swatch span{
+  display:block; padding:16px 2px 4px; font-size:10px; text-align:center;
+  color:var(--text); background:linear-gradient(100deg,var(--sw1),var(--sw2));
+  text-shadow:0 1px 2px rgba(0,0,0,.65);
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+}
+.swatch.on{border-color:var(--text); box-shadow:0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent)}
+
+/* 数字框：限宽在 130px 左右。铺满整行会被误读成"要填一句长文本"，
+   而且 3 和 800 这类一两位的数字漂在 400px 宽的框里很难确认自己填对了没有。 */
+.set-body input[type=text].num{max-width:130px}
+
+/* 分段控件：一排互斥按钮，选中的那格反色 */
+.seg{display:inline-flex; border:1px solid var(--line); border-radius:9px; overflow:hidden}
+.seg button{
+  border:none; border-radius:0; background:transparent; color:var(--muted);
+  padding:6px 14px; font-size:12px;
+}
+.seg button + button{border-left:1px solid var(--line)}
+.seg button.on{background:linear-gradient(90deg,var(--accent),var(--accent2)); color:#fff; font-weight:700}
+
+/* 复选框行：整行可点（label 包住 input），热区比 13px 的方框大得多 */
+.checks{display:flex; flex-direction:column; gap:6px}
+.check{display:flex; align-items:center; gap:8px; font-size:12px; color:var(--text); padding:0; flex:none}
+.check input{width:14px; height:14px; accent-color:var(--accent); cursor:pointer}
+.check span{color:var(--muted)}
+.check span b{color:var(--text); font-weight:500}
+
+/* 关于：左侧字段名定宽，右侧路径可选中复制（别的都能选，这里尤其要能） */
+table.about{width:100%; border-collapse:collapse; font-size:12px}
+table.about th{
+  text-align:left; font-weight:500; font-size:11px; color:var(--muted);
+  padding:5px 8px 5px 0; width:76px; vertical-align:top;
+}
+table.about td{
+  padding:5px 0; word-break:break-all;
+  -webkit-user-select:text; user-select:text;
+}
+
+/* 紧凑模式：只收紧纵向节奏，不改字号（字号归「界面缩放」管，两件事别混） */
+body.compact .item{padding:7px 10px; margin-bottom:5px}
+body.compact .item .desc{display:none}
+body.compact .actions{gap:7px; margin-bottom:10px}
+body.compact .meta{margin-bottom:8px}
+body.compact .log{line-height:1.4}
+body.compact .pane{max-height:220px}
+body.compact .brand{padding:12px 18px 9px}

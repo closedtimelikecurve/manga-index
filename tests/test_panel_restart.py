@@ -100,3 +100,27 @@ def test_validate_fresh_code_rejects_broken_module(tmp_path, monkeypatch):
     monkeypatch.setattr(app, "APP_DIR", str(good))
     ok2, err2 = app._validate_fresh_code()
     assert ok2 is True and err2 == ""
+
+
+# ---------- 重启后的进程输出必须有落点 ----------
+
+def test_exec_self_redirects_output_to_child_log(tmp_path, monkeypatch):
+    """`_exec_self` 执行前要把 fd 1/2 接到 `_logs/panel_<port>.out.log`。
+
+    为什么钉这一条：Windows 上 `os.execv` 是"新进程 + 旧进程退出"，新进程**继承句柄**；
+    而面板通常是启动器用 CREATE_NO_WINDOW 拉起的，stdout/stderr 是无效句柄——
+    重启后的进程只要在 logging 配好之前出问题（最典型：端口还没让出来而 bind 失败），
+    输出就全部丢失，现场只剩"服务没了"。接到文件后这类失败第一次就能看见原因。
+    """
+    monkeypatch.setattr(app, "LOG_DIR", str(tmp_path))
+    monkeypatch.setitem(app.CFG, "port", 8765)
+    saved = os.dup(1)
+    try:
+        path = app._redirect_output_to_log()
+        assert path and path.endswith("panel_8765.out.log"), path
+        os.write(1, b"probe-3.6.205\n")
+    finally:
+        os.dup2(saved, 1)
+        os.close(saved)
+    with open(path, "r", encoding="utf-8", errors="replace") as f:
+        assert "probe-3.6.205" in f.read()

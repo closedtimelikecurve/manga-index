@@ -41,13 +41,13 @@ $('#btnLang').addEventListener('click', () => { location.hash = '#/lang'; });
 $('#btnTheme').addEventListener('click', () => { location.hash = '#/theme'; });
 
 /* ---------- 3.6.161 内测模式：所有封面统一换成占位图 ----------
-   状态存在服务端 config.json 的 `safe_covers`，**不在浏览器本地**：双端抽屉要显示同一个
-   状态，也只有服务端能同时管住网页与 APP 的封面出口（见 panel/safecover.py）。
+   3.7.130 改**纯本机**：开关落在浏览器 localStorage（`djc_safe_covers`），封面 URL 由
+   core.js 的 coverUrl/safeCoverUrl 直回占位图——真实封面字节不进浏览器，服务端不再
+   参与（原"存 config.json + /cover 换图"的方案随双实例回滚隐患一起移除）。
 
-   切换后必须让封面 URL 变（coverUrl 追加 `&sc=1`）并重渲染：浏览器对 `/cover?...`
-   有 1 小时图片缓存，不换 URL 会继续显示旧封面，看起来像"开关没生效"。 */
+   切换后仍需 route() 重渲染：已渲染的 <img> 持有旧 src，不重绘就还是旧封面。 */
 function safeCoversOn() {
-  return !!(state.config && state.config.safeCovers);
+  try { return localStorage.getItem('djc_safe_covers') === '1'; } catch (e) { return false; }
 }
 
 function syncSafeCoversBtn() {
@@ -55,26 +55,13 @@ function syncSafeCoversBtn() {
   if (btn) btn.setAttribute('aria-checked', safeCoversOn() ? 'true' : 'false');
 }
 
-async function toggleSafeCovers() {
-  const btn = $('#btnSafeCovers');
+function toggleSafeCovers() {
   const next = !safeCoversOn();
-  if (btn) btn.disabled = true;
-  try {
-    state.config = await api('/api/config', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      // 3.6.162：各端独占——只切网页这一端，手机端保持它自己的设置
-      body: JSON.stringify({ safe_covers: next, safe_covers_scope: 'web' }),
-    });
-    showToast(next ? t('内测模式已开启：封面已换成占位图（仅网页）')
-                   : t('内测模式已关闭（仅网页）'));
-    route();                    // 重渲染当前视图，封面带新 URL 重新取
-  } catch (e) {
-    showToast(t('切换失败') + '：' + (e && e.message ? e.message : e));
-  } finally {
-    if (btn) btn.disabled = false;
-    syncSafeCoversBtn();
-  }
+  try { localStorage.setItem('djc_safe_covers', next ? '1' : '0'); } catch (e) { }
+  showToast(next ? t('内测模式已开启：封面已换成占位图（仅网页）')
+                 : t('内测模式已关闭（仅网页）'));
+  route();                      // 重渲染当前视图，封面按新开关取占位图
+  syncSafeCoversBtn();
 }
 
 $('#btnSafeCovers').addEventListener('click', toggleSafeCovers);

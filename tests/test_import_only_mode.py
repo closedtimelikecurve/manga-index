@@ -36,7 +36,7 @@ def test_crawl_reachable_in_import_only(only_mode):
 
 
 def test_browse_open_in_import_only(only_mode):
-    """3.6.17 起仅导入模式仅前端隐藏功能键，不再于后端 403 拒绝浏览接口
+    """仅导入模式仅前端隐藏功能键，不再于后端 403 拒绝浏览接口
     （完整模式已开的网页切到仅导入时，其他功能照常可用，只是界面不显示入口）。"""
     r = only_mode.get("/api/library")
     assert r.status_code != 403

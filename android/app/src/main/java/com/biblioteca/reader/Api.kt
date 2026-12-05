@@ -41,9 +41,9 @@ object Api {
     var imgMode: String = "auto"
 
     /**
-     * 3.7.110 内测模式：所有封面换成占位图（服务端 panel/safecover.py 统一替换）。
-     * 服务端是唯一事实源——这里只是本地镜像，抽屉开关按它显示位置，封面 URL 按它加
-     * `&sc=1`（换缓存键，否则 Coil 会继续用内存里的旧封面）。
+     * 3.7.110 内测模式；3.7.130 改**纯本机**：开关落在手机 SharedPreferences，
+     * 封面替换由 MainActivity 装的 SafeCoverInterceptor 在加载器层完成（服务端不再参与）。
+     * 仍是 Compose State——凡调过 coverUrl 的组合在开关切换时自动重组。
      *
      * 3.7.112：改用 Compose State 承载。原先它是普通静态变量，**不参与快照订阅**——
      * `coverUrl()` 读它时不会建立依赖，开关一变，只有"碰巧因别的原因重组"的那些
@@ -54,6 +54,11 @@ object Api {
     var safeCovers: Boolean
         get() = safeCoversState.value
         set(v) { safeCoversState.value = v }
+
+    /** 3.7.130 启动时装载本机开关（App() 在创建 AppState 前调用）。 */
+    fun loadSafeCovers(prefs: android.content.SharedPreferences) {
+        safeCoversState.value = prefs.getBoolean("safe_covers", false)
+    }
 
 
     internal val http: OkHttpClient = OkHttpClient.Builder()
@@ -98,11 +103,17 @@ object Api {
      * 这样阅读器/列表等大量既有调用点无需逐个改签名也能拿到正确的缓存键。
      */
     fun coverUrl(group: String, work: String, ver: String = ""): String {
+        // 3.7.117 本地模式：封面一律取本机快照（file:// URI）——本地模式下服务端可能不可达，
+        // 继续拼 /cover 只会得到一片空白且拖慢首屏。没有快照（或开着内测模式）返回空串，
+        // 调用方要么走 hasCover=false 的 emoji 占位，要么 AsyncImage 静默失败留底色。
+        if (localMode) {
+            if (safeCovers) return ""
+            val f = LibraryStore.coverFileOf(group, work)
+            return if (f == null) "" else android.net.Uri.fromFile(f).toString()
+        }
         val v = ver.ifEmpty { verOf(group, work) }
         return url("/cover?group=${enc(group)}&work=${enc(work)}" +
             (if (v.isNotEmpty()) "&v=${enc(v)}" else "") +
-            // 3.7.110 内测模式：仅换缓存键，服务端不解析 sc（面板统一在路由层换图）
-            (if (safeCovers) "&sc=1" else "") +
             "&token=${enc(token)}")
     }
 
@@ -111,6 +122,14 @@ object Api {
         val v = ver.ifEmpty { verOf(group, work) }
         return url("/page?group=${enc(group)}&work=${enc(work)}&n=$n" +
             (if (v.isNotEmpty()) "&v=${enc(v)}" else "") + imgParam() + "&token=${enc(token)}")
+    }
+
+
+    /** 3.9.14 平铺选页的缩略图（服务端缩到 320，Coil 按 URL 缓存，翻页不会反复拉原图）。 */
+    fun pageThumbUrl(group: String, work: String, n: Int, ver: String = ""): String {
+        val v = ver.ifEmpty { verOf(group, work) }
+        return url("/api/page-thumb?group=${enc(group)}&work=${enc(work)}&n=$n" +
+            (if (v.isNotEmpty()) "&v=${enc(v)}" else "") + "&token=${enc(token)}")
     }
 
 
@@ -189,7 +208,10 @@ object Api {
         // 3.6.166：封面那部作品**实际所在的社团**。社团封面可能跟随画师页口径取自别的
         // 社团（单画师社团 / 手设覆盖），此时 coverGroup ≠ name；拼封面 URL 必须用它，
         // 否则请求落在本社团名下、找不到那部作品，封面直接 404（用户报障：APP 社团封面空白）。
-        val coverGroup: String = ""
+        val coverGroup: String = "",
+        // 3.8.1：名称排序键（服务端 public_group 下发，NFC 归一 + 数字补零）。
+        // 网页与 APP 只准按码位比它，不要再用 name.compareTo / localeCompare。
+        val sortName: String = ""
     )
 
 
@@ -210,6 +232,10 @@ object Api {
         val addedAt: Double = 0.0,
         // 3.6.151：文件大小（字节）——「按文件大小」排序查重用（重复下载的体积相近）
         val size: Long = 0L,
+        // 3.8.1：名称排序键（服务端 public_work 下发），见 SortName.kt
+        val sortName: String = "",
+        // 3.9.6：内页底部带站点水印（服务端 public_work 下发，卡片左下角标「含水印」）
+        val wm: Boolean = false,
     ) {
         val authors: List<String>
             get() = if (personals.isNotEmpty()) personals
@@ -377,6 +403,8 @@ object Api {
         val circle: String = "", val personals: List<String> = emptyList(),
         // 3.7.51：原作标签（任何分区的作品卡都要显示，服务端已随行下发）
         val originals: List<String> = emptyList(),
+        // 3.9.6：内页带站点水印（服务端 /api/reading/resume 逐条补查后下发）
+        val wm: Boolean = false,
     )
 
 
@@ -417,7 +445,9 @@ object Api {
                           // 3.7.51：原作标签——画师页卡片也要显示（此前只有原作分区页有）
                           val originals: List<String> = emptyList(),
                           // 3.6.151：文件大小（字节）——画师页「按文件大小」排序查重用
-                          val size: Long = 0L)
+                          val size: Long = 0L,
+                          // 3.9.6：内页带站点水印（服务端 author_work_paths 逐条查表后下发）
+                          val wm: Boolean = false)
 
 
     data class ArtistPage(val author: String, val isFollowing: Boolean,
@@ -428,10 +458,6 @@ object Api {
                           val coverMtime: Long, val coverVer: String)
 
 
-    data class FollowItem(val author: String, val works: Int, val newCount: Int,
-                          val coverGroup: String?, val coverWork: String?, val coverVer: String)
-
-
     data class ArtistItem(val name: String, val works: Int, val latest: Long,
                           val coverGroup: String?, val coverWork: String?,
                           val coverVer: String, val followed: Boolean)
@@ -439,7 +465,9 @@ object Api {
 
     data class OriginalItem(val name: String, val works: Int, val latest: Long,
                             val coverGroup: String?, val coverWork: String?,
-                            val coverVer: String)
+                            val coverVer: String,
+                            // 3.9.6：临时「含水印」分区，列表里固定第一，不参与排序档
+                            val pinned: Boolean = false)
 
 
     data class ReadingSummary(
@@ -453,10 +481,6 @@ object Api {
     // 并扩展到社团名：kind = "author" 笔名 | "circle" 社团。
 
     data class BackupItem(val file: String, val at: Long, val size: Long, val note: String)
-
-
-    data class ImportPathResult(val imported: Int, val sourceCount: Int,
-                                val stashId: String, val text: String)
 
 
     /**

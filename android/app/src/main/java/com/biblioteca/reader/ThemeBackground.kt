@@ -13,7 +13,8 @@ import androidx.compose.ui.res.painterResource
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 
-/** 内置「纯黑」条目名（与 services/theme_store.py 的 BUILTIN_ITEMS 第一项一致）。 */
+/** 内置「纯黑」条目名。2026-11-08 起该条目已从图库删除（个人库改动），
+ *  但历史用户可能仍选中它（槽位名留在偏好里），守卫保留以正确渲染存量选择。 */
 internal const val BLACK_ITEM = "b00_black.jpg"
 
 /** 根容器主题背景图（3.7.73 建；3.7.74 主题模块拆页后从 DrawerExtras.kt 迁到本文件）。
@@ -39,6 +40,18 @@ internal fun ThemeBackground(ctx: Context) {
     }
     // 3.7.85：不透明度改为主题页滑条实时可调（snapshot 状态，拖动即重组）
     val alpha = ThemePrefs.bgAlpha
+    // 3.7.126 需求③：本地模式优先用本地图库选中的背景（零网络依赖；空 = 跟随联网选择）
+    if (localMode && ThemePrefs.localBg.isNotEmpty()) {
+        val lf = LocalGallery.file(ctx, ThemePrefs.localBg)
+        if (lf.exists()) {
+            AsyncImage(model = ImageRequest.Builder(ctx).data(lf)
+                    .memoryCacheKey("local-bg-" + lf.lastModified())
+                    .diskCacheKey("local-bg-" + lf.lastModified()).build(),
+                contentDescription = null, contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(), alpha = alpha)
+            return
+        }
+    }
     val file = ThemePrefs.bgPath(ctx).takeIf { mode != "default" && it.exists() }
     if (file == null) {
         Image(painterResource(R.drawable.settings_bg), contentDescription = null,

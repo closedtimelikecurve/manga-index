@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""migrations/migrator.py —— 模式一（1区 → 社团目录）的执行器（3.6.78 从 migrate.py 拆出）。"""
+"""migrations/migrator.py —— 模式一（1区 → 社团目录）的执行器（从 migrate.py 拆出）。"""
 import datetime
 import os
 import shutil

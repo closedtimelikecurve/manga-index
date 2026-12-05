@@ -34,7 +34,7 @@ BUDGET = os.path.join(ROOT, "docs", "quality-budget.json")
 # 就 ModuleNotFoundError。闸门自己认自己的兄弟模块，不依赖别人的加载方式。
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-import gate_comments
+import gate_android, gate_android_contracts, gate_comments, gate_data, gate_sort
 
 
 def _kt_functions(src):
@@ -47,7 +47,9 @@ def _kt_functions(src):
         return []
     return gate_kt.kt_functions(src)
 
-# 3.7.42：Android 源码（.kt）纳入闸门；3.7.50 起用 Kotlin 专用口径 700/500（见 KT_LIMITS）。
+# Android 源码（.kt）纳入闸门；用 Kotlin 专用口径 700/500。
+# 三种口径（逻辑 800/400、Kotlin 700/500、数据 data_lines）统一由
+# gate_data.default_limits 给，本文件不再自己判类别——两处各写一份必然漂移。
 # 此前整个 android/ 被跳过——等于 Kotlin 代码不受任何文件行纪律约束（MainActivity 2739 行也没人管）。
 # 只跳过构建产物与工具链，源码在 android/app/src 下照常扫描。
 SKIP_DIRS = {"build", "toolchain", ".gradle", ".idea", "build-tools", "dist",
@@ -55,11 +57,12 @@ SKIP_DIRS = {"build", "toolchain", ".gradle", ".idea", "build-tools", "dist",
              ".pytest_cache"}
 SKIP_PREFIX = ("_", ".")          # _cache / _logs / _state / _inbox 等运行时目录
 
-# 3.6.79 新标准：物理行 800 / 有效代码行 400。
+# 新标准：物理行 800 / 有效代码行 400。
 # 为什么是两维：`app.py` 曾有 1008 物理行、其中 483 空行 + 211 注释，实际代码只有 314 行——
 # 只判物理行会把"排版糟糕"误判成"结构糟糕"，只判代码行又放过了真正臃肿的文件。
-LIMITS = {"file_lines": 800, "code_lines": 400, "func_lines": 50, "func_cc": 15}
-KT_LIMITS = (700, 500)     # Kotlin 口径（物理行 / 有效代码行）：Compose 声明天然啰嗦，见纪律 §3.2
+# data_lines 必须跟 gate_data.DATA_LINES 同源：--prune 用 dict(LIMITS) 重建 limits，
+# 少了这一项就会把预算表里的 data_lines 抹掉（tests/test_gate_data_budget.py 守着）。
+LIMITS = {"file_lines": 800, "code_lines": 400, "func_lines": 50, "func_cc": 15, "data_lines": gate_data.DATA_LINES}
 
 
 def _cc(node):
@@ -69,7 +72,7 @@ def _cc(node):
       * +1：每个推导式，另 +1/每个 `if` 子句
       * **不计** `with`（radon 不计）；函数入口基线为 1
       * **不递归进嵌套函数/类**：嵌套函数是独立单元，否则会重复计数
-        （曾因此把 `index_launcher.main` 的 cc 从 10 虚报成 68）
+        （曾因此把一个 393 行的 tkinter `main()` 的 cc 从 10 虚报成 68）
     """
     n = 1
     nested = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
@@ -165,7 +168,7 @@ def _approx_code_lines(src):
 def measure(path):
     """返回 (物理行, 有效代码行, [(函数名, 行数, cc)], 静默异常数)。
 
-    3.7.46 起 .kt 也量函数两维（行数 / 近似 cc），走与 Python 相同的 F002/F003 判定。
+     .kt 也量函数两维（行数 / 近似 cc），走与 Python 相同的 F002/F003 判定。
     此前 .kt 只量文件行——等于 Kotlin 侧"函数多长、多复杂"完全不受纪律约束
     （Step5 三次重构都是靠人肉看行数，闸门一声不吭）。
     """
@@ -240,12 +243,7 @@ def whitespace_stats(path):
 
 def _stats():
     """--stats：按总行数列出前 20 个文件的构成（判断"行数"是否可信）。"""
-    rows = [whitespace_stats(p) + (p,) for p in scan_files()]
-    print(f"{'文件':<40}{'物理行':>7}{'空行':>6}{'空行%':>6}{'代码行':>7}{'最长空段':>8}")
-    print("-" * 76)
-    for total, blank, _c, code, worst, p in sorted(rows, reverse=True)[:20]:
-        print(f"{p:<40}{total:>7}{blank:>6}{blank * 100 // max(total, 1):>5}%{code:>7}{worst:>8}")
-    return 0
+    return gate_data.print_stats([whitespace_stats(p) + (p,) for p in scan_files()])
 
 
 def collect():
@@ -282,7 +280,7 @@ def save_budget(b):
 def build_baseline(current, old=None):
     """生成/更新预算表：cap 取 max(当前, 旧 cap)——旧 cap 更低时保留旧值（棘轮）。
 
-    3.6.72 结构：文件/函数/静默异常三块各自成函数（cc 17→3）。
+    结构：文件/函数/静默异常三块各自成函数（cc 17→3）。
     """
     limits = dict(LIMITS)
     old = old or {}
@@ -299,7 +297,7 @@ def _baseline_files(cur_files, old_files, limits):
     files = {}
     for p, m in cur_files.items():
         prev = old_files.get(p)
-        l1, l2 = KT_LIMITS if p.endswith(".kt") else (limits["file_lines"], limits["code_lines"])
+        l1, l2, _cls = gate_data.default_limits(p, limits)
         over = m["lines"] > l1 or m["code"] > l2
         if not over and prev is None:
             continue
@@ -334,13 +332,13 @@ def _file_violations(p, m, entry, lim):
     （`app.py` 就曾是 1008 物理 / 314 代码）。只判一个数会得出相反结论。
     """
     out = []
-    d1, d2 = KT_LIMITS if p.endswith(".kt") else (lim["file_lines"], lim["code_lines"])
+    d1, d2, cls = gate_data.default_limits(p, lim)
     cap = entry.get("cap", d1) if entry else d1
     cap_code = entry.get("cap_code", d2) if entry else d2
     if m["lines"] > cap:
         hint = "超上限 %d 行（cap=%d）" % (m["lines"] - cap, cap)
         if not entry:
-            hint += "；新文件请拆分，或把债务登记进 docs/quality-budget.json"
+            hint += gate_data.new_file_hint(cls)
         elif entry.get("target"):
             hint += "；拆分目标 %s 行" % entry["target"]
         out.append(("F001 物理行过长", f"{p} {m['lines']} 行 · {hint}"))
@@ -373,6 +371,9 @@ def check(budget, current):
             v.append(("F004 静默吞异常增加",
                       f"{p} · 现在 {n} 处 except: pass（冻结额度 {base}）；业务失败必须 log.exception"))
     v.extend(_rule_checks())
+    v.extend(gate_android.check(ROOT))       # F008：android 工具链不许重新膨胀
+    v.extend(gate_android_contracts.check(ROOT))   # F009：双端静态契约不许漂移
+    v.extend(gate_sort.check(ROOT))          # F010：排序判据/体检/契约三者不许被删空
     return v
 
 
@@ -434,11 +435,14 @@ def _check_blanks(p, src):
 def main(argv=None):
     """闸门入口：调度到 init/update/prune/raise/check 五个动作之一。
 
-    3.6.72 结构：每个动作各自成函数（cc 23→5），本函数只分派。
+    结构：每个动作各自成函数（cc 23→5），本函数只分派。
     """
     args = _gate_parser().parse_args(argv)
     if args.stats:
         return _stats()                 # 只做体检，不需要预算表
+    if args.doc_stats:
+        import gate_docstats             # 统计逻辑独立成模块：本文件已在 400 行预算边缘
+        return gate_docstats.write(scan_files(), ROOT, code_lines, gate_data.is_data)
     cur = collect()
     budget = load_budget()
     if args.init or args.update:
@@ -466,6 +470,8 @@ def _gate_parser():
                     help="重建债务表：删掉已修复/已搬走的条目，按当前值重算（只降不升）")
     ap.add_argument("--stats", action="store_true",
                     help="按总行数列出前 20 个文件的空白构成（判断行数是否可信）")
+    ap.add_argument("--doc-stats", action="store_true",
+                    help="重新生成 docs/STATS.md（端点/域/文件/测试等数字的唯一事实源）")
     ap.add_argument("--why", default="", help="配合 --raise 的理由（会写进预算表）")
     return ap
 
@@ -512,7 +518,7 @@ def _prune_files(old_files, cur_files, lim):
         entry = dict(e)
         entry["cap"] = min(e.get("cap", now["lines"]), now["lines"])
         entry["cap_code"] = min(e.get("cap_code", now["code"]), now["code"])
-        l1, l2 = KT_LIMITS if p.endswith(".kt") else (lim["file_lines"], lim["code_lines"])
+        l1, l2, _cls = gate_data.default_limits(p, lim)
         if now["lines"] <= l1 and now["code"] <= l2:
             dropped.append("%s（%d 行 / 代码 %d ≤ %d/%d）" % (p, now["lines"], now["code"], l1, l2))
             continue
@@ -520,7 +526,7 @@ def _prune_files(old_files, cur_files, lim):
     for p, m in cur_files.items():
         if p in files:
             continue
-        l1, l2 = KT_LIMITS if p.endswith(".kt") else (lim["file_lines"], lim["code_lines"])
+        l1, l2, _cls = gate_data.default_limits(p, lim)
         if m["lines"] > l1 or m["code"] > l2:
             files[p] = {"cap": m["lines"], "cap_code": m["code"]}
     return files, dropped
@@ -549,8 +555,8 @@ def _report(cur, budget, report_only):
     """默认动作：按预算判定，打印违规明细。--report 时退出码恒 0。"""
     violations = check(budget, cur)
     if not violations:
-        print("工程纪律检查通过：%d 个文件 / %d 个函数债务在预算内"
-              % (len(cur["files"]), len(cur["func_debt"])))
+        print("工程纪律检查通过：%s / %d 个函数债务在预算内"
+              % (gate_data.summary(cur["files"], budget["limits"]), len(cur["func_debt"])))
         return 0
     print("工程纪律检查未通过（%d 项）：\n" % len(violations))
     for code, msg in violations:

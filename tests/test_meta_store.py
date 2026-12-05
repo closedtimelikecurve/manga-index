@@ -85,14 +85,13 @@ def test_sync_scan_reconciliation(lib_env):
     circ = lib_env / "社团A (画师甲)"
     circ.mkdir()
     _make_zip(circ / "[社团A (画师甲)] 作品一 (C102).zip", pages=5)
-    fd = circ / "作品二文件夹"
-    fd.mkdir()
-    (fd / "001.jpg").write_bytes(JPG)
+    # 3.7.124：作品只能是压缩包，第二部改成包（原先用散图目录）
+    _make_zip(circ / "[社团A (画师甲)] 作品二 (C102).zip", pages=2)
     app.get_library(force=True)
     c = meta_store._connect()
     keys = {r[0] for r in c.execute("SELECT key FROM works")}
     assert keys == {"社团A (画师甲)/[社团A (画师甲)] 作品一 (C102)",
-                    "社团A (画师甲)/作品二文件夹"}
+                    "社团A (画师甲)/[社团A (画师甲)] 作品二 (C102)"}
     w = c.execute("SELECT pages, kind, size, circle, group_name FROM works WHERE key=?",
                   ("社团A (画师甲)/[社团A (画师甲)] 作品一 (C102)",)).fetchone()
     assert w[0] == 5 and w[1] == "archive" and w[2] == os.path.getsize(str(circ / "[社团A (画师甲)] 作品一 (C102).zip"))
@@ -107,7 +106,7 @@ def test_sync_scan_reconciliation(lib_env):
     os.remove(str(circ / "[社团A (画师甲)] 作品一 (C102).zip"))
     app.get_library(force=True)
     keys2 = {r[0] for r in c.execute("SELECT key FROM works")}
-    assert keys2 == {"社团A (画师甲)/作品二文件夹"}
+    assert keys2 == {"社团A (画师甲)/[社团A (画师甲)] 作品二 (C102)"}
 
 
 def test_user_facts_survive_rescan_and_restart(lib_env):
@@ -157,42 +156,47 @@ def test_search2_hits_alias_circle_title_tag(lib_env):
 
 # ---------- 收藏集 CRUD ----------
 
-def test_collections_crud(lib_env):
-    circ = lib_env / "社团A"
-    circ.mkdir()
-    _make_zip(circ / "[社团A] 作品.zip")
-    app.get_library(force=True)
-    client = app.app.test_client()
-    key = "社团A/[社团A] 作品"
-    r = client.post("/api/meta/collections", json={"action": "create", "name": "最爱"})
-    assert r.status_code == 200, r.get_json()
-    cid = r.get_json()["id"]
-    assert client.post("/api/meta/collections", json={"action": "create", "name": "最爱"}
-                       ).status_code == 400     # 重名拒绝
-    assert client.post("/api/meta/collections",
-                       json={"action": "add", "id": cid, "key": key}).status_code == 200
-    lst = client.get("/api/meta/collections").get_json()["collections"]
-    assert lst == [{"id": cid, "name": "最爱", "count": 1}]
-    got = client.get("/api/meta/collection?id=%d" % cid).get_json()
-    assert got["name"] == "最爱" and got["items"][0]["key"] == key
-    assert got["items"][0]["group"] == "社团A" and got["items"][0]["pages"] == 3
-    # 收藏集元数据可查（与 /api/meta/work 交叉一致）
-    wm = client.get("/api/meta/work?key=" + quote(key)).get_json()
-    assert wm["collections"] == [{"id": cid, "name": "最爱"}]
-    assert client.post("/api/meta/collections",
-                       json={"action": "rename", "id": cid, "name": "精挑"}).status_code == 200
-    assert client.post("/api/meta/collections",
-                       json={"action": "remove", "id": cid, "key": key}).status_code == 200
-    assert client.get("/api/meta/collection?id=%d" % cid).get_json()["items"] == []
-    # 收藏变更触发备份快照（时间机器）
-    assert any(b["file"].startswith("meta_") for b in
-               client.get("/api/backup/list").get_json()["backups"])
-    assert client.post("/api/meta/collections",
-                       json={"action": "delete", "id": cid}).status_code == 200
-    assert client.get("/api/meta/collection?id=%d" % cid).status_code == 404
+
+def test_favorites_crud_and_artist_forward():
+    """四层级喜爱：作品/社团/同人落 favorites 表；画师转发 follows；
+    toggle 幂等、list 按层分派。"""
+    meta_store.fav_set("work", "社团A/作品1", True)
+    meta_store.fav_set("circle", "社团A", True)
+    meta_store.fav_set("original", "原作X", True)
+    meta_store.fav_set("artist", "画师甲", True)
+    assert meta_store.fav_keys("work") == ["社团A/作品1"]
+    assert meta_store.fav_keys("circle") == ["社团A"]
+    assert meta_store.fav_keys("original") == ["原作X"]
+    assert meta_store.fav_keys("artist") == ["画师甲"]
+    # 重复置喜爱幂等
+    meta_store.fav_set("work", "社团A/作品1", True)
+    assert meta_store.fav_keys("work") == ["社团A/作品1"]
+    # 取消
+    meta_store.fav_set("work", "社团A/作品1", False)
+    assert meta_store.fav_keys("work") == []
+    assert meta_store.fav_keys("artist") == ["画师甲"]
 
 
-# ---------- 阅读状态 / 统计 / mark-seen ----------
+def test_legacy_collections_migrate_to_work_favorites(tmp_path, monkeypatch):
+    """收藏概念 → 喜爱：旧 collection_items 迁移为作品级喜爱，旧表删除。"""
+    monkeypatch.setattr(meta_store, "DB_PATH", str(tmp_path / "m.db"))
+    import sqlite3, time
+    conn = sqlite3.connect(str(tmp_path / "m.db"))
+    conn.executescript(
+        "CREATE TABLE collections(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE,"
+        " created_at INTEGER DEFAULT 0);"
+        "CREATE TABLE collection_items(cid INTEGER, key TEXT, added_at INTEGER DEFAULT 0,"
+        " PRIMARY KEY(cid, key));"
+        "INSERT INTO collections(id, name) VALUES(1, '最爱');"
+        "INSERT INTO collection_items VALUES(1, '社团B/作品2', 1600000000);")
+    conn.commit(); conn.close()
+    meta_store._migrate_legacy_favorites(meta_store._connect())
+    assert meta_store.fav_keys("work") == ["社团B/作品2"]
+    c = meta_store._connect()
+    left = c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name IN"
+                     " ('collections','collection_items')").fetchall()
+    assert left == [], left
+
 
 def test_reading_stats_and_mark_seen(lib_env, monkeypatch):
     for i in (1, 2):
@@ -286,6 +290,34 @@ def test_rename_circle_moves_keys_and_facts(lib_env):
     assert client.get("/api/meta/work?key=" + quote("社团A/[社团A] 作品")).status_code == 404
 
 
+def test_adopt_key_merges_duplicate_reading(lib_env):
+    """换归属时两个 key 都有阅读进度行 → 先合并，绝不整轮回滚。
+
+    2026-10-31 实测现场：`N7747,ますく堂` 那部换过两次归属，`reading` 里同时存在
+    `N7747/…` 与 `ますく堂/…` 两条。`UPDATE reading SET key=?` 直接撞 `reading.key`
+    UNIQUE，`sync_scan` 抛 IntegrityError **整轮回滚**——扫描看上去完成了，
+    实际评分/进度/作者/标签一条都没落库，还会每天重演一次。
+    """
+    from services import db_sync as D
+
+    circ = lib_env / "社团A"
+    circ.mkdir()
+    _make_zip(circ / "[社团A] 作品.zip")
+    app.get_library(force=True)
+    c = meta_store._connect()
+    old_key, new_key = "社团A/[社团A] 作品", "社团B/[社团A] 作品"
+    c.execute("INSERT INTO reading(key,last_page,finished,last_read_at) VALUES(?,?,?,?)",
+              (old_key, 2, 0, 1000))
+    c.execute("INSERT INTO reading(key,last_page,finished,last_read_at) VALUES(?,?,?,?)",
+              (new_key, 1, 1, 2000))
+    _row, adopted = D._adopt_work_path(c, new_key, str(circ / "[社团A] 作品.zip"), {})
+    assert adopted
+    assert c.execute("SELECT key FROM works").fetchone()[0] == new_key
+    # 页数取多、读完标记取或、时间取晚——两条对用户有意义的事实都不丢
+    assert c.execute("SELECT key,last_page,finished,last_read_at FROM reading").fetchall() == [
+        (new_key, 2, 1, 2000)]
+
+
 def test_dissolve_marks_circle_in_db(lib_env):
     circ = lib_env / "社团甲"
     circ.mkdir()
@@ -343,11 +375,7 @@ def test_export_manifest_and_file(lib_env):
     rr = client.get("/api/export/file?group=" + quote("社团A") + "&work=" + quote("[社团A (画师乙)] 作品"),
                     headers={"Range": "bytes=0-9"})
     assert rr.status_code == 206 and len(rr.data) == 10
-    # 文件夹作品：manifest 不可下载标志 + file 400
-    mf = client.get("/api/export/manifest?group=" + quote("社团A") + "&work=" + quote("文件夹作品")).get_json()
-    assert mf["ok"] and mf["downloadable"] is False and mf["kind"] == "folder"
-    assert client.get("/api/export/file?group=" + quote("社团A") + "&work=" + quote("文件夹作品")
-                      ).status_code == 400
+    # 3.7.124：只剩压缩包作品，manifest 一律 downloadable（原先文件夹作品是 False + file 400）
     assert client.get("/api/export/manifest?group=无&work=无").status_code == 404
 
 
@@ -388,52 +416,7 @@ def test_api_library_shape_unchanged(lib_env):
     assert app.SERVER_API_LEVEL == 1
 
 
-# ---------- 3.6.10 删除兜底闸门：扫描结果骤减时不得整表清空 ----------
-
-def _seed_works(c, n):
-    c.executemany("INSERT OR IGNORE INTO works(key, group_name, name, path, mtime, kind)"
-                  " VALUES(?,?,?,?,?,?)",
-                  [("社团S/作品%d" % i, "社团S", "作品%d" % i, "/x/%d" % i, 1000 + i, "archive")
-                   for i in range(n)])
-
-
-def test_sync_scan_refuses_mass_prune(lib_env):
-    """库中 60 行、本次只扫到 1 部作品 → 判定异常扫描，只 upsert 不删（防整表清空）。"""
-    con = meta_store._connect()
-    c = con.cursor()
-    _seed_works(c, 60)
-    con.commit()
-    before = c.execute("SELECT count(*) FROM works").fetchone()[0]
-    assert before == 60
-
-    circ = lib_env / "社团A"
-    circ.mkdir()
-    _make_zip(circ / "[社团A] 作品.zip")
-    meta_store.sync_scan(app.scan_groups(str(lib_env)))
-
-    after = c.execute("SELECT count(*) FROM works").fetchone()[0]
-    assert after == 61, "异常扫描不该删旧行（新增 1 部，原有 60 部保留）"
-    con.close()
-
-
-def test_sync_scan_still_prunes_normal_deletes(lib_env):
-    """对照组：正常规模（库中 5 行、扫到 1 行）仍照常修剪，不能把闸门做成一律不删。"""
-    con = meta_store._connect()
-    c = con.cursor()
-    _seed_works(c, 5)
-    con.commit()
-
-    circ = lib_env / "社团A"
-    circ.mkdir()
-    _make_zip(circ / "[社团A] 作品.zip")
-    meta_store.sync_scan(app.scan_groups(str(lib_env)))
-
-    left = set(r[0] for r in c.execute("SELECT key FROM works"))
-    assert left == {"社团A/[社团A] 作品"}
-    con.close()
-
-
-# ---------- 3.6.10 删除兜底闸门：扫描结果骤减时不得整表清空 ----------
+# ---------- 删除兜底闸门：扫描结果骤减时不得整表清空 ----------
 
 def _seed_works(c, n):
     c.executemany("INSERT OR IGNORE INTO works(key, group_name, name, path, mtime, kind)"

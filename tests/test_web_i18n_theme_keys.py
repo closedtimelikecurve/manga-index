@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""网页端 3.6.126 新增界面文案的七语覆盖（用户需求①：界面系统文本要能跟着语言走）。
+"""网页端 新增界面文案的七语覆盖（用户需求①：界面系统文本要能跟着语言走）。
 
 为什么单列一条守卫：网页的 `t('…')` 缺译是**静默回退中文**，没有报错、没有日志，
 切到英文界面只会"看起来没翻译"。APP 侧早有 `test_app_i18n_coverage.py`，网页侧此前没有。
@@ -31,7 +31,7 @@ NEW_KEYS = (
 
 
 def _pack(lang):
-    """该语言**全部**分片的文本（3.6.135 起每个语言包分 `_2` 片，只读第一片会漏条目）。"""
+    """该语言**全部**分片的文本（每个语言包分 `_2` 片，只读第一片会漏条目）。"""
     import glob
     parts = []
     for path in sorted(glob.glob(os.path.join(JS_DIR, "i18n_lang_%s*.js" % lang))):
@@ -68,7 +68,7 @@ def test_gap_report_script_runs():
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     stats, _data = mod.build_report()
-    # 3.6.143 起网页侧全部接线完成（web_hard=0 是稳态，不许回潮）；
+    # 网页侧全部接线完成（web_hard=0 是稳态，不许回潮）；
     # 扫描器活性改用必然非零的口径（已接线 key / HTML key）验证。
     assert stats["web_used"] > 0 and stats["html_keys"] > 0, "扫描器没扫到东西（口径坏了）"
     assert stats["web_hard"] == 0, "网页又冒出未接线硬编码文案：%d 条" % stats["web_hard"]
@@ -76,7 +76,7 @@ def test_gap_report_script_runs():
 
 
 def test_web_error_hints_use_placeholder_templates():
-    """3.6.132：错误提示不许再拼中文，统一走 tf('%1失败：%2', t('操作'), msg)。
+    """错误提示不许再拼中文，统一走 tf('%1失败：%2', t('操作'), msg)。
 
     中文可以「操作 + 失败 + 原因」顺拼，日语动词在句末、俄语语序也不同，
     逐段拼接必然拧巴——这类文案必须整句翻译。"""
@@ -96,10 +96,10 @@ def test_web_error_hints_use_placeholder_templates():
 
 
 def test_no_wired_web_key_missing_from_any_pack():
-    """3.6.133 起：只要走了 t()/tf()/data-i18n，7 个语言包就必须都能查到。
+    """：只要走了 t()/tf()/data-i18n，7 个语言包就必须都能查到。
 
     缺译是**静默回退中文**——切到英文界面只会"看着没翻译"，不报错、不写日志。
-    3.6.132 之前口径里"假覆盖 40 条"就是这么攒出来的；这条守卫让它无法再悄悄回来。
+    口径里"假覆盖 40 条"就是这么攒出来的；这条守卫让它无法再悄悄回来。
     细则用 scripts/i18n_gap_report.py 的口径（唯一事实源），此处只做断言。"""
     import importlib.util
 
@@ -119,18 +119,23 @@ def test_pack_shards_assign_the_language_code_i18n_looks_up():
     拆片时最容易踩的一脚：分片**文件名**是 `i18n_lang_zh_hant`，而 `t()` 查表用的码是
     `zh-Hant`（`i18n.js` 里的 I18N_LANGS）。名字照文件名写成 `I18N_PACKS['zh_hant']`，
     包是在的、却永远查不到——界面静默回退中文，没有报错、没有日志。
-    3.6.135 拆第 2 片时真的踩到了（改键名后才被这条守卫逮住），故立此条。"""
+    拆第 2 片时真的踩到了（改键名后才被这条守卫逮住），故立此条。
+
+    这两条正则的字符类原先只放字母与连字符，**认不出带下划线的键**。
+    于是 zh_hant 第 4 片把 36 条写进 `I18N_PACKS['zh_hant']` 时守卫一声不吭，
+    那 36 条一直是死数据（繁中用户看到简中回退）。C2 合并分片时才发现并修正，
+    字符类补上 `_`：认不出错的那部分，等于没有守卫。"""
     import glob
     import re
 
     with open(os.path.join(JS_DIR, "i18n.js"), encoding="utf-8") as f:
-        codes = set(re.findall(r"\['([A-Za-z\-]+)',\s*'[^']*'\]", f.read()))
+        codes = set(re.findall(r"\['([A-Za-z_\-]+)',\s*'[^']*'\]", f.read()))
     assert "zh-CN" in codes and "zh-Hant" in codes, "i18n.js 的 I18N_LANGS 解析失败（口径变了）"
     want = codes - {"zh-CN"}                    # 基准语言不需要包
     got = set()
     for path in sorted(glob.glob(os.path.join(JS_DIR, "i18n_lang_*.js"))):
         with open(path, encoding="utf-8") as f:
-            got |= set(re.findall(r"I18N_PACKS\['([A-Za-z\-]+)'\]", f.read()))
+            got |= set(re.findall(r"I18N_PACKS\['([A-Za-z_\-]+)'\]", f.read()))
     assert not (got - codes), "语言包写进了 t() 不认识的语言码：%s" % sorted(got - codes)
     assert got == want, "语言包覆盖的语言与 I18N_LANGS 不一致：缺 %s" % sorted(want - got)
 
@@ -139,7 +144,7 @@ def test_non_cjk_packs_have_no_han_leftovers():
     """非汉字语言（en/ko/ru/th/vi）的译文里不该残留汉字——那是"没翻干净"，不是风格问题。
 
     唯一例外是**文件名/格式字面量** `[無修正]`（后端真的把它写进文件名，见 panel/naming.py，
-    界面上必须原样显示，否则用户对不上号）。3.6.136 全量扫描逮到过一条历史遗漏：
+    界面上必须原样显示，否则用户对不上号）。全量扫描逮到过一条历史遗漏：
     韩语包的「确认入库」曾译作 `입库 확인`（混进了一个汉字"库"）。"""
     import glob
     import importlib.util

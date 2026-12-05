@@ -145,25 +145,6 @@ def test_animated_cover_zip_source_goes_disk(zip_lib):
 
 
 @pytest.mark.skipif(not PIL_OK, reason="需要 pillow")
-def test_animated_cover_file_source_serves_original(tmp_path, monkeypatch):
-    root = tmp_path / "lib2"
-    fd = root / "社团F" / "作品F"
-    fd.mkdir(parents=True)
-    gif_path = fd / "cover.gif"
-    gif_path.write_bytes(_animated_gif_bytes())
-    monkeypatch.setattr(app, "INDEX_FILE", str(tmp_path / "library_index.json"))
-    monkeypatch.setitem(app.CFG, "root", str(root))
-    monkeypatch.setitem(app.CFG, "token", "")
-    app.state.index_loaded = False
-    app.state.index = {"v": 1, "originals_hash": "", "works": {}}
-    app.state.index_keys.clear()
-    lib = app.get_library(force=True)
-    w = lib["groups"][0]["works"][0]
-    k, payload, mime = app.cover_payload(w)
-    assert k == "file" and mime == "image/gif"
-    assert os.path.abspath(payload) == os.path.abspath(str(gif_path)), "文件源动图应直接发原文件"
-
-
 @pytest.mark.skipif(not PIL_OK, reason="静态缩略图路径需要 pillow")
 def test_static_cover_small_in_memory_lru(zip_lib):
     w = _zip_work(zip_lib)

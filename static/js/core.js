@@ -19,7 +19,12 @@ function on(sel, ev, fn) {
   return el;
 }
 
-const state = {
+/* 3.6.244（Stage C3 第一步）：全局 state 的**唯一持有者**写在这里的 `window.App.state`。
+   之前它是散在全局词法环境里的一个裸 `const state`——14 个分片都能读写，
+   "谁拥有它"只存在于惯例里。现在有了显式命名空间，其余分片继续用裸 `state`
+   （指向同一对象的别名，整改面为零），但新增的跨片全局必须挂在 `window.App` 下。 */
+window.App = window.App || {};
+window.App.state = {
   lib: null, config: null, filter: '',
   view: 'home',            // home | circle | tag | tags | uncat | import | info
   circleName: null, tagType: null, tagName: null,
@@ -32,6 +37,7 @@ const state = {
   themeGalleryReturn: null,// 3.6.124 图库三级页固定回 #/theme
   importResults: null,     // 最近一次导入结果（自动刷新后恢复显示）
 };
+const state = window.App.state;     // 其余分片的别名：同一对象，读写照旧
 
 /* ---------- 基础工具 ---------- */
 const getToken = () => localStorage.getItem('djc_token') || '';
@@ -66,6 +72,12 @@ function dispName(s) {
   return String(s).replace(/&#124;/g, '|');
 }
 
+/* hash 路径段解码：字面 `%` 会让 decodeURIComponent 抛 URIError（3.6.107 搜索失效的同类），
+   解不开时退回原串——宁可点进去提示找不到，也不要让整个路由中断。 */
+function decodeHashSeg(s) {
+  try { return decodeURIComponent(s); } catch (_e) { return s; }
+}
+
 function showTokenModal() {
   if ($('#tokenModal')) return;
   const el = document.createElement('div');
@@ -89,13 +101,47 @@ function showTokenModal() {
   });
 }
 
+/* ---------- 3.7.133 四层级喜爱：卡片小爱心（点亮判定/切换） ---------- */
+function isFav(kind, key) {
+  return !!(state.favKeys && state.favKeys[kind] && state.favKeys[kind].has(key));
+}
+
+function favHeartHtml(kind, key) {
+  const on = isFav(kind, key);
+  return '<span class="fav-heart' + (on ? ' on' : '') + '" data-favkind="' + kind +
+         '" data-favkey="' + esc(key) + '" title="' + esc(on ? t('取消喜爱') : t('喜爱')) + '">' +
+         (on ? '❤' : '🤍') + '</span>';
+}
+
+async function favToggle(kind, key) {
+  const on = !isFav(kind, key);
+  const r = await api('/api/favorite', { method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ kind: kind, key: key, on: on }) });
+  if (on) state.favKeys[kind].add(key); else state.favKeys[kind].delete(key);
+  showToast(r.message || t('完成'));
+  return on;
+}
+
+/** 给容器内所有小爱心绑点击（渲染后调用；点击只切换，不触发卡片导航）。 */
+function bindFavHearts(root) {
+  root.querySelectorAll('.fav-heart').forEach(h => h.addEventListener('click', async ev => {
+    ev.stopPropagation();
+    try {
+      await favToggle(h.dataset.favkind, h.dataset.favkey);
+      h.classList.toggle('on');
+      h.textContent = h.classList.contains('on') ? '❤' : '🤍';
+    } catch (e) { showToast(tf('%1：%2', t('失败'), e.message)); }
+  }));
+}
+
 function coverUrl(group, work, ver) {
+  // 3.7.130 内测模式改纯本机：开关在 localStorage（见 drawer.js），打开时封面 URL
+  // 直接回本程序自带的占位图——真实封面字节**完全不进浏览器**，服务端不再参与替换。
+  if (safeCoversOn()) return '/static/img/placeholder.png';
   return '/cover?group=' + enc(group) + '&work=' + enc(work) +
          (ver ? '&v=' + enc(String(ver)) : '') +
          (state.lib ? '&t=' + (state.lib.scanned_at | 0) : '') +
-         /* 3.6.161 内测模式：只是换缓存键，服务端不解析它（见 panel/safecover.py）。
-            开关状态一变 URL 就变，浏览器缓存与 Coil 缓存都不会继续用旧封面。 */
-         (state.config && state.config.safeCovers ? '&sc=1' : '') +
          (getToken() ? '&token=' + enc(getToken()) : '');
 }
 /* 3.6.163：给「非 /cover 的封面地址」补内测缓存键。
@@ -103,9 +149,10 @@ function coverUrl(group, work, ver) {
    而它们的 URL 原先不随内测开关变化——开关打开后，之前看过的封面仍从浏览器缓存取真图，
    表现就是"部分作品的封面没换"。让 URL 跟着开关走即可（服务端不解析 sc，只当缓存键）。 */
 function safeCoverUrl(src) {
+  // 3.7.130：同 coverUrl——内测模式下非 /cover 的封面地址也直回占位图。
   if (!src) return src;
-  if (!(state.config && state.config.safeCovers)) return src;
-  return src + (src.indexOf('?') < 0 ? '?' : '&') + 'sc=1';
+  if (!safeCoversOn()) return src;
+  return '/static/img/placeholder.png';
 }
 function pageUrl(group, work, n, ver) {
   return '/page?group=' + enc(group) + '&work=' + enc(work) + '&n=' + n +
@@ -113,12 +160,48 @@ function pageUrl(group, work, n, ver) {
          (state.lib ? '&t=' + (state.lib.scanned_at | 0) : '') +
          (getToken() ? '&token=' + enc(getToken()) : '');
 }
+/* 3.7.0 外部库：另一个磁盘目录里的作品。它没有 works 行，也**不写阅读进度**
+   （key 会与主库同名作品撞车），所以封面/页走 extlib 自己的一套端点。
+   这两个地址由外部库页面与阅读器共用，故放在 core（reader.js 的分片顺序早于 extlib.js）。 */
+function extlibCoverUrl(group, work, ver) {
+  if (safeCoversOn()) return '/static/img/placeholder.png';   // 内测模式：真实封面不出本机
+  return '/api/extlib/cover?group=' + enc(group) + '&work=' + enc(work) +
+         (ver ? '&v=' + enc(String(ver)) : '') +
+         (getToken() ? '&token=' + enc(getToken()) : '');
+}
+function extlibPageUrl(group, work, n, ver) {
+  return '/api/extlib/page?group=' + enc(group) + '&work=' + enc(work) + '&n=' + n +
+         (ver ? '&v=' + enc(String(ver)) : '') +
+         (getToken() ? '&token=' + enc(getToken()) : '');
+}
+/** 阅读器取当前作品第 n 页的地址：外部库走 extlib 端点，其余走主库 /page。 */
+function readerMediaUrl(n) {
+  return reader.ext
+    ? extlibPageUrl(reader.group, reader.work, n, reader.ver)
+    : pageUrl(reader.group, reader.work, n, reader.ver);
+}
 /* ---------- 社团排序（客户端排序，切换即时生效，不重新请求） ----------
    updated=最近**入库**（作品数增加才前进，默认）/ created=档案创建时间 / count=作品数量 /
    size=占用空间（查重用）；desc 新→旧、多→少（默认），asc 反之，同值按名称升序补位。
    洗版不推进 updated 是刻意设计（导入日志会明确提醒）。服务端 sort_groups() 同语义。
    3.6.151：**删掉 touched（最近更新）档**——它与 updated 只差"洗版算不算"，两档并排
    反而让人分不清；存量的 touched 一律按 updated 处理。 */
+/* ---------- 名称排序键（网页与 APP 统一口径）----------
+   服务端 `public_group` / `public_work` 下发 `sortName`（NFKC 归一 + 小写 + 数字段补零，
+   见 panel/paths.sort_name）。两端只准**按码位**比这个字符串（JS 的 `<` / `>`），
+   不许再用 localeCompare('zh-Hans-CN')：那是拼音口径、随 ICU 版本变，而 APP 用
+   compareTo（码位）——同一批并列时间戳的作品在两端口径不同，就是"排序总是出错"的一半。
+   老服务端没有该字段时，本地按同一规则重算，保证行为不塌。 */
+function sortNameFallback(s) {
+  return String(s == null ? '' : s).normalize('NFKC').toLowerCase()
+    .replace(/\d+/g, d => d.padStart(12, '0'));
+}
+function sortKeyOf(obj, rawName) {
+  const s = obj && obj.sortName;
+  return typeof s === 'string' ? s : sortNameFallback(rawName);
+}
+function cmpStr(x, y) { return x === y ? 0 : (x < y ? -1 : 1); }
+
 const SORT_KEY = 'circle_sort', SORT_ASC_KEY = 'circle_sort_asc';
 function sortMode() {
   const m = localStorage.getItem(SORT_KEY) || 'updated';
@@ -138,7 +221,9 @@ function sortGroups(list) {
   return list.slice().sort((a, b) => {
     const ka = key(a), kb = key(b);
     if (ka !== kb) return asc ? ka - kb : kb - ka;
-    return String(a.name).localeCompare(String(b.name), 'zh-Hans-CN');
+    // 并列时按服务端下发的名称键补位（两端同序、且确定性），不再比 localeCompare
+    return cmpStr(sortKeyOf(a, a.name), sortKeyOf(b, b.name)) ||
+      cmpStr(String(a.name || ''), String(b.name || ''));
   });
 }
 function sortDirLabel() {
@@ -178,12 +263,19 @@ function sortWorks(list, get) {
   // 3.6.152：画师页的作品对象没有 name 字段（作品名在 work 上），原先 byName 拿到的
   // 是 undefined 比 undefined 恒等于 0——「名称」档点了什么也不变（文案却变了）。
   const nm = x => String(w(x).name || w(x).work || '');
-  const byName = (a, b) => nm(a).localeCompare(nm(b), 'zh-Hans-CN');
+  // 名称档与并列补位都用服务端 sortName（码位口径，两端一致）；缺失时本地重算。
+  const nk = x => sortKeyOf(w(x), nm(x));
+  const byName = (a, b) => cmpStr(nk(a), nk(b)) || cmpStr(nm(a), nm(b));
   if (m === 'name') {
-    const out = list.slice().sort(byName);
-    return asc ? out : out.reverse();
+    // 倒序用比较器取反、不用 reverse()：reverse 会把"归一后同名"的并列项也一起翻转过来
+    return list.slice().sort((a, b) => (asc ? 1 : -1) * byName(a, b));
   }
-  const key = x => m === 'size' ? (w(x).size || 0) : (w(x).added_at || 0);
+  // 3.8.1：入库时间键**只认 added_at**，不再 `|| 0` 兜底，也不回退 mtime。
+  // 服务端保证每部作品 added_at > 0（缺的会在每次扫描时按 mtime 回填并标记来源，
+  // 见 services/db_sync._repair_missing_added_at）；而 APP 曾经在 0 值时回退 mtime，
+  // 网页沉底、APP 按 mtime 居中——同一部作品在两端位置不同，正是历史报障的一半。
+  const addedKey = x => { const t = w(x).added_at; return (typeof t === 'number' && t > 0) ? t : 0; };
+  const key = x => m === 'size' ? (w(x).size || 0) : addedKey(x);
   return list.slice().sort((a, b) => {
     const ka = key(a), kb = key(b);
     if (ka !== kb) return asc ? ka - kb : kb - ka;
@@ -281,13 +373,21 @@ async function restartPanel() {
   }
   restartPolling = false;
   if (el) {
-    el.innerHTML = '<span>' + esc(t('⚠ 重启后一直无响应：请用 Index.exe 重新启动面板（或看控制台报错）')) + '</span>';
+    el.innerHTML = '<span>' + esc(t('⚠ 重启后一直无响应：请用 Index Desktop.exe 重新启动，或看控制台报错')) + '</span>';
   }
 }
 
 async function init() {
   try {
     state.config = await api('/api/config');
+  // 3.7.133 四层级喜爱：卡片小爱心的点亮判定（一次取齐四层 key 集）
+  try {
+    const fk = await api('/api/favorites');
+    state.favKeys = { work: new Set(fk.work || []), circle: new Set(fk.circle || []),
+                      artist: new Set(fk.artist || []), original: new Set(fk.original || []) };
+  } catch (e) {
+    state.favKeys = { work: new Set(), circle: new Set(), artist: new Set(), original: new Set() };
+  }
     renderRestartBar();
     // 3.7.56：启动**全局**进度看护——分区爬取跑在服务端线程里，界面只是观察者：
     // 无论当前停在哪个视图，右下角都有浮标，离开爬虫页也不会"失联"。
@@ -311,6 +411,9 @@ async function init() {
     return;
   }
   await refresh(false);
+  // 3.6.193：文库变动常驻探针。后台自动归位搬完目录后 rev 会变，停着不动的页面
+  // 此前感知不到（只在导航时同步），点进旧社团就是一片空白。
+  if (typeof startLibPoll === 'function') startLibPoll();
 }
 
 let scanPollTimer = null;
@@ -358,6 +461,9 @@ function isNewWork(group, work) { return readingHub.newKeys.has(group + '/' + wo
 const rdReport = { at: 0, timer: null };
 function reportReading(force) {
   if (!reader.open || !reader.group) return;
+  // 3.7.0 外部库作品没有元数据行：进度键（社团/作品）会与主库同名作品撞车，
+  // 一旦上报就等于把主库那部的进度改掉，所以外部库一律不记进度。
+  if (reader.ext) return;
   const now = Date.now();
   const finished = reader.idx >= reader.total - 1;
   if (!force && !finished && now - rdReport.at < 4000) return;

@@ -20,6 +20,14 @@ internal fun Api.postReadingState(key: String, lastPage: Int, finished: Boolean?
     return postJson("/api/reading/state", body)
 }
 
+/** 3.9.12：退出阅读 → 通知面板撒手这部作品的压缩包句柄。
+ *  面板的阅读页句柄是 LRU 缓存的（容量 8），不主动关就要等别的作品把它挤出去；
+ *  而换源替换要重命名这个 zip，句柄没放干净在 Windows 上直接 WinError 32。 */
+internal fun Api.readerClose(group: String, work: String, ext: Boolean) {
+    postJson("/api/reader/close",
+        JSONObject().put("group", group).put("work", work).put("ext", ext))
+}
+
 
 /** 音声清单（轨道 + 同名 lrc 的毫秒时间轴）。无音声/旧面板（无此端点）→ 空表。 */
 internal fun Api.audioManifest(group: String, work: String): List<Api.AudioTrack> {
@@ -64,7 +72,8 @@ internal fun Api.readingResume(limit: Int = 12): List<Api.ResumeItem> {
             } ?: emptyList(),
             r.optJSONArray("originals")?.let { arr ->
                 (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotEmpty() }
-            } ?: emptyList()))
+            } ?: emptyList(),
+            r.optBoolean("wm")))
     }
     return out
 }
@@ -155,7 +164,7 @@ internal fun Api.artistPage(name: String): Api.ArtistPage {
             } ?: emptyList(), w.optLong("mtime", 0L),
             w.optJSONArray("originals")?.let { arr ->
                 (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotEmpty() }
-            } ?: emptyList(), w.optLong("size", 0L)))
+            } ?: emptyList(), w.optLong("size", 0L), w.optBoolean("wm")))
     }
     val aarr = o.optJSONArray("aliases")
     val mt = o.optLong("cover_mtime", 0L)
@@ -198,7 +207,8 @@ internal fun Api.originals(): List<Api.OriginalItem> {
         out.add(Api.OriginalItem(a.optString("name"), a.optInt("works"), a.optLong("latest"),
             if (a.isNull("cover_group")) null else a.optString("cover_group"),
             if (a.isNull("cover_work")) null else a.optString("cover_work"),
-            if (mt > 0) "$mt-${a.optInt("cover_pages", 0)}" else ""))
+            if (mt > 0) "$mt-${a.optInt("cover_pages", 0)}" else "",
+            a.optBoolean("pinned")))
     }
     return out
 }
@@ -262,30 +272,6 @@ private fun Api.parseHits(arr: org.json.JSONArray?): List<Api.WorkHit> {
 }
 
 
-/** 喜爱清单（新作品多在前），附最大作品封面。 */
-internal fun Api.follows(): List<Api.FollowItem> {
-    val o = getJson("/api/follows")
-    val arr = o.optJSONArray("follows") ?: return emptyList()
-    val out = mutableListOf<Api.FollowItem>()
-    for (i in 0 until arr.length()) {
-        val f = arr.getJSONObject(i)
-        val mt = f.optLong("cover_mtime", 0L)
-        out.add(Api.FollowItem(f.optString("author"), f.optInt("works"), f.optInt("new"),
-            if (f.isNull("cover_group")) null else f.optString("cover_group"),
-            if (f.isNull("cover_work")) null else f.optString("cover_work"),
-            if (mt > 0) "$mt-${f.optInt("cover_pages", 0)}" else ""))
-    }
-    return out
-}
-
-
-internal fun Api.follow(author: String): String =
-    postJson("/api/follow", JSONObject().put("author", author)).optString("message", AppI18n.s("已喜爱"))
-
-
-internal fun Api.unfollow(author: String): String =
-    postJson("/api/follow/unfollow", JSONObject().put("author", author))
-        .optString("message", AppI18n.s("已取消喜爱"))
 
 
 // ---------- 3.5.0 阅读角标（网页消费端对称：已读✓ / 读n / 新入库） ----------

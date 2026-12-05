@@ -96,7 +96,11 @@ class AppState(
     // 3.7.56：分区爬取的 APP 级看护（对齐网页 probeWatch）；AppEffects 常驻轮询。
     internal val probeWatch = ProbeWatch()
 
-    var online by mutableStateOf<Boolean?>(null)
+    // 3.7.121：真实存储是文件级的 appOnline（顶部工具栏也要读它，见 AppShared.kt），
+    // 这里只是同名读写代理，不存在第二份状态。
+    var online: Boolean?
+        get() = appOnline
+        set(v) { appOnline = v }
     /** 3.7.110 内测模式：所有封面换占位图（服务端 config.safe_covers 的本地镜像）。 */
     var safeCovers by mutableStateOf(Api.safeCovers)
     // 3.7.66 下拉刷新收尾信号：loadHome/loadCircle 每轮必 bump——刷新后数据结构相等时
@@ -123,10 +127,24 @@ class AppState(
 
     val resumeGrid = LazyGridState()
     val favoritesGrid = LazyGridState()
+    // 3.7.138 喜爱页「原路返回」：层级/列表快照/搜索词挂状态层——进二级页（画师/社团/
+    // 阅读器）返回后原样恢复，不再回到作品层顶部（同 3.7.124 收件箱 inboxSnap 的
+    // 旧数据占位模式：返回时快照占位 + 后台刷新）。
+    var favoritesLevel by mutableStateOf(0)
+    var favoritesQuery by mutableStateOf("")
+    var favoritesSnap by mutableStateOf<List<FavItem>?>(null)
     val shelfGrid = LazyGridState()
     val artistGrids = mutableMapOf<String, LazyGridState>()
     val tagGrids = mutableMapOf<String, LazyGridState>()
+    // 3.8.0 外部库：封面墙与各社团的作品墙各自记住滚动位置（进阅读器返回不回到顶部）
+    val extLibGrid = LazyGridState()
+    val extLibGroupGrids = mutableMapOf<String, LazyGridState>()
     val inboxListState = LazyListState()
+    // 3.7.124 收件箱快照挂在状态层：重进收件箱先用旧数据占位（列表不清空 → listState
+    // 不被空列表钳回顶部、也不闪空态）。此前数据是 InboxScreen 的局部 remember，
+    // 去增补信息/阅读器再回来列表必空一拍；归档后 reload 又排在归档触发的后台重扫
+    // （SCAN_LOCK 队列）后面，空态就一直挂着——与 3.7.71 首页/社团页「旧数据占位」同构。
+    var inboxSnap by mutableStateOf<Api.InboxSnapshot?>(null)
     val statsScroll = ScrollState(0)
 
     var updateInfo by mutableStateOf<Api.AppVersionInfo?>(null)
@@ -154,7 +172,6 @@ class AppState(
     var origRenameName by mutableStateOf<String?>(null)
     var origRenameKeepAlias by mutableStateOf(false)
     var screenReload by mutableIntStateOf(0)
-    var askDelCover by mutableStateOf(false)
     var circleReload by mutableStateOf(0)
 
     var feedTick by mutableIntStateOf(0)
@@ -182,7 +199,12 @@ class AppState(
         // 3.7.63：init 之后立刻把书架快照填上（否则重启后必须手动「找回」才看得到）。
         // 若索引损坏/缺失，init 内部已按 works/ 重建，这里拿到的就是重建后的结果。
         shelfEntries = LibraryStore.entries()
+        ReadingHub.syncLocal(shelfEntries)   // 3.7.117：本地模式的卡片角标读这份镜像
+        // 3.7.116：本地模式是用户主动选的，重启后必须留在原模式（品牌卡也据此定位到第 2 页）。
+        localMode = prefs.getBoolean("local_mode", false)
     }
+
+    // 3.7.116：setLocalMode / requireOnline 拆到 LocalMode.kt（本文件已顶到 F005 上限）。
 
     fun onSettingsSaved(u: String, t: String) {
         prefs.edit().putString("url", u).putString("token", t).apply()
@@ -225,12 +247,8 @@ class AppState(
         return ok
     }
 
-    fun retryOnline() {
-        scope.launch {
-            val ok = probeOnce()
-            appToast(if (ok) AppI18n.s("已连接服务器") else AppI18n.s("仍然连不上服务器"))
-        }
-    }
+    // 3.7.120：手动「重试连接」随离线横幅一起撤掉了——探活循环离线时每 3 秒自己重试一次，
+    // 用户点不点都一样的恢复速度，留个按钮只是让人反复点。
 
     /** 3.7.66 静默重连的收尾：把离线期间加载失败的页面数据自动补拉回来（无任何提示）。 */
     fun recoverAfterReconnect() {
@@ -307,7 +325,9 @@ class AppState(
         } catch (_: Exception) { }
     }
 
-    fun loadHome(force: Boolean = false) {        scope.launch {
+    fun loadHome(force: Boolean = false) {
+        scope.launch {
+            if (localHome()) return@launch   // 3.7.117 本地模式：首页 = 本地文库投影，不碰网络
             homeError = ""
             try {
                 homeLib = withContext(Dispatchers.IO) { Api.library(force) }
@@ -338,6 +358,8 @@ class AppState(
     }
 
     fun invalidateRegions() {
+        // 3.7.117 本地模式：画师流 / 同人流由 localHome 从本地条目一并投影，没有额外接口可打。
+        if (localMode) { loadHome(); return }
         loadHome()      // 3.7.71：不再置 homeLib = null（旧数据占位，滚动不丢）
         scope.launch {
             homeArtists = try { withContext(Dispatchers.IO) { Api.artists() } } catch (_: Exception) { homeArtists }
@@ -354,6 +376,8 @@ class AppState(
      * LaunchedEffect 驱动；失败保持 null（= 加载中 + 点此重试），与 3.3.2 的约定一致。 */
     fun loadFeedRegion() {
         val mode = feedMode
+        // 3.7.117 本地模式：两种分区流都已在 localHome 里投影好，这里不再打接口。
+        if (localMode) return
         if (mode != "artists" && mode != "originals") return
         scope.launch {
             if (mode == "artists") {
@@ -367,18 +391,6 @@ class AppState(
     suspend fun refreshAfterStructureChange() {
         try { withContext(Dispatchers.IO) { Api.library(refresh = true) } } catch (_: Exception) { }
         invalidateRegions(); invalidateAllCircles(); screenReload++
-    }
-
-    fun toggleFavorite(author: String, loved: Boolean) {
-        scope.launch {
-            try {
-                val msg = withContext(Dispatchers.IO) {
-                    if (loved) Api.follow(author) else Api.unfollow(author)
-                }
-                appToast(msg)
-                homeArtists = homeArtists?.map { if (it.name == author) it.copy(followed = loved) else it }
-            } catch (e: Exception) { appToast(AppI18n.sf("失败：%1", e.message ?: "")) }
-        }
     }
 
     fun cycleFeed() {
@@ -414,6 +426,8 @@ class AppState(
     }
 
     fun loadCircle(name: String, force: Boolean) {
+        // 3.7.117 本地模式：社团页数据同样来自本地投影（force = 重读条目表，下拉刷新即刷新进度角标）。
+        if (localMode) { localCircle(name); return }
         if (force || circleWorks[name] == null) {
             scope.launch {
                 circleErrors[name] = ""
@@ -521,20 +535,6 @@ class AppState(
                 homeOriginals = try { withContext(Dispatchers.IO) { Api.originals() } } catch (_: Exception) { null }
                 nav(Screen.TagWorks("original", canon))
             } catch (e: Exception) { addOriginalMsg = AppI18n.sf("创建失败：%1", e.message) }
-        }
-    }
-
-    fun doDeleteCover(g: String, w: String) {
-        scope.launch {
-            try {
-                val msg = withContext(Dispatchers.IO) { Api.deleteCover(g, w) }
-                try { withContext(Dispatchers.IO) { Api.library(refresh = true) } } catch (_: Exception) { }
-                try { withContext(Dispatchers.IO) { Api.circle(g) } } catch (_: Exception) { }
-                invalidateCircle(g); invalidateRegions(); screenReload++
-                android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_SHORT).show()
-            } catch (e: Exception) {
-                android.widget.Toast.makeText(ctx, AppI18n.sf("删除失败：%1", e.message), android.widget.Toast.LENGTH_SHORT).show()
-            }
         }
     }
 

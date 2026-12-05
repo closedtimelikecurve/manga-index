@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
-"""前端启动链回归（3.6.22，3.6.84 起适配 app.js 分片）。
+"""前端启动链回归（适配 app.js 分片）。
 
-事故：3.6.15 删「全局长按复制」时，把 static/app.js（当时还是单文件）**末尾的 `init();` 一起删掉了**
+事故：删「全局长按复制」时，把 static/app.js（当时还是单文件）**末尾的 `init();` 一起删掉了**
 （要删的是 `initLongPressCopy()`，`init` 是被误伤）。此后面板彻底不引导：页面壳能出来，
 但状态栏永远停在 HTML 里写死的「加载中…」，一个请求都不发（用 DOM 垫片跑 app.js 实测：
 零请求、零渲染）。这类"函数定义了、没人调用"的断裂 CI 完全看不见，所以立成测试。
 
-3.6.84：app.js（3103 行）按顶层区块拆成 `static/js/*.js` 13 片，仍是 classic script，
+app.js（3103 行）按顶层区块拆成 `static/js/*.js` 13 片，仍是 classic script，
 **顺序加载、共享同一个全局词法环境**。于是本文件多守两条：
   * 分片清单必须与 index.html 的 <script> 引用**逐项一致且顺序相同**（漏一片就是白屏）；
   * 每片都必须自带 'use strict'（原来整份文件是 strict，拆开后不能悄悄退化成 sloppy）。
@@ -21,21 +21,19 @@ JS_DIR = os.path.join(PROG_DIR, "static", "js")
 INDEX_HTML = os.path.join(PROG_DIR, "static", "index.html")
 
 # 加载顺序（= 原 app.js 的顶层区块顺序，不可随意调整：后者用到前者的 const）
-# 3.6.116：i18n_langs.js（382 行，已顶到 .js 代码行预算）按语言拆片，
+# i18n_langs.js（382 行，已顶到 .js 代码行预算）按语言拆片，
 # 7 个 i18n_lang_*.js 占原位，i18n_langs.js 退化为收尾片（包尾再次 i18nApplyDom）。
-# 3.6.135：每批新译文再 +100 行，7 个包各到 446 行（上限 400）→ 每个包再拆第 2 片
-# `i18n_lang_<x>_2.js`（纯搬移，前半留原文件、后半搬 _2），新条目往后加在末片。
+# / 各再 +1 片 → 每语言 4 片、共 28 片，全是"撞 400 行代码预算"逼出来的。
+# 语言包是**数据**不是逻辑，改由 quality_gate 的 data_lines 预算管（1200 行），
+# 4 片合并回 1 片（键与译文一字未改）→ 7 个语言包 + i18n_langs 收尾片，共 8 个 script。
 JS_ORDER = ["core", "alias", "i18n",
             "i18n_lang_zh_hant", "i18n_lang_en", "i18n_lang_ja", "i18n_lang_ko",
-            "i18n_lang_ru", "i18n_lang_th", "i18n_lang_vi",
-            "i18n_lang_zh_hant_2", "i18n_lang_zh_hant_3", "i18n_lang_en_2", "i18n_lang_en_3", "i18n_lang_ja_2", "i18n_lang_ja_3", "i18n_lang_ko_2", "i18n_lang_ko_3",
-            "i18n_lang_ru_2", "i18n_lang_ru_3", "i18n_lang_th_2", "i18n_lang_th_3", "i18n_lang_vi_2", "i18n_lang_vi_3",
-            # 3.6.151：第 4 片（远程服务开关 + 排序档位），七语一次性新增
-            "i18n_lang_zh_hant_4", "i18n_lang_en_4", "i18n_lang_ja_4", "i18n_lang_ko_4",
-            "i18n_lang_ru_4", "i18n_lang_th_4", "i18n_lang_vi_4", "i18n_langs",
+            "i18n_lang_ru", "i18n_lang_th", "i18n_lang_vi", "i18n_langs",
             "router", "home", "search", "detail", "inbox",
-            "import", "crawl", "crawlmon", "probe", "probecards", "probeclock", "probejob",
-            "drawer", "theme", "tag", "reader", "panel", "menu", "ctxmenu"]
+            "import", "crawl", "crawlmon", "probe", "probecards", "proberefetch",
+            "probeclock", "probejob",
+            "drawer", "theme", "tag", "reader", "panel", "blacklist_terms",
+            "menu", "extlib", "pagepick", "ctxmenu"]
 
 
 def _read(path):
@@ -71,7 +69,7 @@ def test_init_defined_and_called_at_toplevel():
     """核心断言：必须有一处"顶格（0 缩进）的 init();"调用。
 
     只认顶格写法——缩进的 init() 只可能是定义体内或别处的局部调用，
-    起不到"页面加载即引导"的作用（这正是 3.6.15~3.6.21 的故障形态）。"""
+    起不到"页面加载即引导"的作用（这正是 故障形态）。"""
     src = _all_src()
     assert re.search(r"\basync\s+function\s+init\s*\(", src), "init() 定义不见了"
     assert re.findall(r"(?m)^init\(\);\s*$", src), \
@@ -85,7 +83,7 @@ def test_init_is_in_the_last_shard():
 
 
 def test_feed_partition_uses_zone_endpoint():
-    """3.6.30 回归：首页「原作分区」视图的数据源必须是 /api/originals。
+    """回归：首页「原作分区」视图的数据源必须是 /api/originals。
 
     3.3.0 加「喜爱画师」分区时把 renderFeedPartition 的请求统一成 /api/artists
     （喜爱只需画师列表 + followed 过滤），顺手把原作分区的数据源也砍了 ——
@@ -103,7 +101,7 @@ def test_feed_partition_uses_zone_endpoint():
 
 
 def test_recs_rendered_before_partition_branch():
-    """3.6.93 回归：首页「全部画师 / 原作分区」视图里每日推荐必须照常显示。
+    """回归：首页「全部画师 / 原作分区」视图里每日推荐必须照常显示。
 
     事故：renderHome 先把 #recSection 按"有没有搜索词"切成隐藏，紧接着
     `fm !== 'circles'` 提前 return 去渲染分区 —— renderRecs(lib) 永远轮不到，
@@ -126,7 +124,7 @@ def test_recs_rendered_before_partition_branch():
 
 
 def test_probe_progress_is_watched_globally():
-    """3.7.56 回归：分区爬取的进度必须由**全局看护**驱动，不能只绑在探针页上。
+    """回归：分区爬取的进度必须由**全局看护**驱动，不能只绑在探针页上。
 
     事故：轮询写在 `renderProbe/离开视图即停`，用户一退出探针页就再也看不到任务状态
     （任务其实还在服务端线程里跑）。判据：
@@ -146,17 +144,17 @@ def test_probe_progress_is_watched_globally():
 
 
 def test_probe_progress_panel_and_crawl_page_is_independent():
-    """3.7.56/3.7.57/3.7.59：探针面板完整，且清单爬虫页不再挂分区爬虫入口。"""
+    """//探针面板完整，且清单爬虫页不再挂分区爬虫入口。"""
     probe = _js_src("probe")
     assert 'class="probe-monitor' in probe, "探针页缺少常驻进度面板（不能藏在结果列表底部）"
     assert "probeBytesText" in probe and "bytes_total" in probe, "面板没有接字节进度"
     assert "function probeRenderJob" not in probe, "3.6.111 起看板渲染已迁至 probejob.js，probe.js 只留调用点"
-    # 3.6.141 站点表函数化 probeSites()（切语言跟随）——查的仍是"顶部有目标站点切换"这件事
+    # 站点表函数化 probeSites()（切语言跟随）——查的仍是"顶部有目标站点切换"这件事
     assert "probeSites" in probe and 'data-site="' in probe, "顶部没有目标站点切换"
     assert "if (probe.term) probeSearch()" not in probe, "进入页面又自动搜索了（必须点搜索）"
     assert "完成前隐藏搜索结果" not in _js_src("probecards"), \
         "3.6.112 起运行中不再隐藏搜索结果（封面卡墙照常显示，看板在页面头部）"
-    # 3.7.59：两个爬虫彻底分开——清单爬虫页不再出现分区爬虫的入口/任务卡
+    # 两个爬虫彻底分开——清单爬虫页不再出现分区爬虫的入口/任务卡
     crawl = _js_src("crawl")
     assert "crawlRenderPick" not in crawl and "crawlPickCard" not in crawl, "清单爬虫页又挂回了分区爬虫的任务卡"
     assert "#/probe" not in crawl, "清单爬虫页又出现了分区爬虫入口"
@@ -164,7 +162,7 @@ def test_probe_progress_panel_and_crawl_page_is_independent():
 
 
 def test_probe_job_board_uses_crawl_monitor_style():
-    """3.6.111：分区爬取看板与清单爬虫监控同款——cj 外壳 + 封面卡 + 指纹更新防封面闪现。"""
+    """分区爬取看板与清单爬虫监控同款——cj 外壳 + 封面卡 + 指纹更新防封面闪现。"""
     pj = _js_src("probejob")
     assert "probeRenderJob" in pj and "probeJobSig" in pj, "分区爬取看板缺指纹更新机制（封面会闪现即消失）"
     assert "cj-grid" in pj and "probe-cover" in pj, "分区爬取看板未对齐清单爬虫的封面作品卡"
@@ -172,7 +170,7 @@ def test_probe_job_board_uses_crawl_monitor_style():
 
 
 def test_app_probe_progress_is_aligned():
-    """3.7.56/3.7.57 双端对齐：APP 消费进度字段，并有全局看护。"""
+    """/双端对齐：APP 消费进度字段，并有全局看护。"""
     root = os.path.join(PROG_DIR, "android", "app", "src", "main", "java",
                         "com", "biblioteca", "reader")
 
@@ -193,7 +191,7 @@ def test_app_probe_progress_is_aligned():
 
 
 def test_app_probe_sites_and_running_layout():
-    """3.7.57：APP 顶部站点切换、运行中隐藏结果、计时器本地化、搜索必须点按。"""
+    """APP 顶部站点切换、运行中隐藏结果、计时器本地化、搜索必须点按。"""
     root = os.path.join(PROG_DIR, "android", "app", "src", "main", "java",
                         "com", "biblioteca", "reader")
 
@@ -204,13 +202,21 @@ def test_app_probe_sites_and_running_layout():
     probe = src("ProbeScreen.kt")
     assert "fun AppProbeTicker" in probe, "APP 缺少分区爬虫的悬浮条"
     assert "fun ProbeCrawlCard" not in probe, "分区爬虫的任务卡已无消费方，应删除"
-    # 3.7.91：站点/词条种类标签由顶层 val 改成函数（val 里调 s() 会把语言冻住），
+    # 站点/词条种类标签由顶层 val 改成函数（val 里调 s() 会把语言冻住），
     # 断言锚点跟着换成函数名——查的仍是"站点切换存在"这一件事。
     assert "fun probeSites()" in probe and "rememberJobElapsed" in probe, \
         "APP 缺少站点切换/本地计时器"
     assert "if (ps.term.isNotBlank()" not in probe, "APP 进页又自动搜索了（必须点搜索）"
-    assert "val running = job?.running == true" in probe and "if (running)" in probe, \
-        "APP 运行中没有隐藏搜索结果"
+    # 3.9.11：搜索栏整块搬去 ProbeSearchBar.kt，运行态按钮的锚点要跟着换文件。
+    # 查的仍是同一件事：任务在跑时按钮显示「获取中…」且不可再点。
+    search_bar = src("ProbeSearchBar.kt")
+    assert 'else if (running) AppI18n.s("获取中…")' in search_bar and \
+        "clickable(enabled = !s.busy && !running)" in search_bar, \
+        "APP 运行中搜索按钮没进入运行态"
+    # 3.6.112 起运行中**不再隐藏**搜索结果：卡片列表照常渲染，监控页不摆空态引导。
+    assert "items(works ?: emptyList()" in probe, "APP 结果卡片列表不见了"
+    assert "if (works == null && !s.busy && !monitorOnly)" in probe, \
+        "APP 监控页不该出现空态搜索引导"
     assert "s.job =" not in probe and "probePoll(" not in probe, \
         "APP 探针页又回到页面级轮询（离开页面会失联）"
     assert "val site: String = \"wnacg\"" in src("AppShared.kt"), "APP 路由没有携带站点"
@@ -220,7 +226,7 @@ def test_app_probe_sites_and_running_layout():
 
 def test_index_assets_cache_busted():
     """静态资源必须带版本查询串：否则浏览器可能一直用旧的脚本，
-    修好了也看不到（3.6.21 的修复曾被这一条掩盖：磁盘代码已坏/已好，页面还是旧行为）。"""
+    修好了也看不到（的修复曾被这一条掩盖：磁盘代码已坏/已好，页面还是旧行为）。"""
     html = _read(INDEX_HTML)
     with open(os.path.join(PROG_DIR, "VERSION"), "r", encoding="utf-8") as f:
         ver = f.read().strip()
@@ -233,9 +239,9 @@ def test_index_assets_cache_busted():
 
 
 def test_crawl_monitor_panel_replaces_log_only_view():
-    """3.7.58/3.7.59：清单爬虫的主视图是监控面板（同款作品卡 + 封面），日志已移除。
+    """/清单爬虫的主视图是监控面板（同款作品卡 + 封面），日志已移除。
 
-    3.7.59 又改了三处：卡片与分区爬虫一致（probe-card/probe-cover）、
+    又改了三处：卡片与分区爬虫一致（probe-card/probe-cover）、
     运行中用胶囊变绿代替状态灯、离开界面后"已完成"回到空闲。
     """
     html = _read(INDEX_HTML)
@@ -246,7 +252,7 @@ def test_crawl_monitor_panel_replaces_log_only_view():
     assert 'id="crawlLog"' not in crawl and "crawl-log-wrap" not in crawl, "运行日志面板应已移除"
     mon = _js_src("crawlmon")
     assert "probe-cover" in mon and "/api/crawl/probe/cover" in mon, "监控卡片没有用分区爬虫同款封面卡"
-    # 3.6.140 状态表函数化 crawlJobStates()（切语言跟随）——查的仍是"监控面板有状态文案渲染"这件事
+    # 状态表函数化 crawlJobStates()（切语言跟随）——查的仍是"监控面板有状态文案渲染"这件事
     assert "crawlJobStates" in mon and "crawlJobCard" in mon, "监控面板缺少卡片渲染"
     assert "sawRunning" in mon, "离开界面后没有把\"已结束\"重置为空闲"
     css = open(os.path.join(PROG_DIR, "static", "style.css"), encoding="utf-8").read()
@@ -254,7 +260,7 @@ def test_crawl_monitor_panel_replaces_log_only_view():
 
 
 def test_frontend_copy_says_tongren_not_genzaku():
-    """3.7.59：前端（网页 + APP）面向用户的「原作」表述统一改为「同人」。
+    """前端（网页 + APP）面向用户的「原作」表述统一改为「同人」。
 
     内部标识一律不动：API 的 `kind=original`、DB 的 `type='original'`、
     解析器的 `original` 词条类型——所以只检查**字符串字面量**，注释里的
@@ -280,7 +286,7 @@ def test_frontend_copy_says_tongren_not_genzaku():
 
 
 def test_cover_nodes_survive_incremental_updates():
-    """3.7.61：封面「出现两秒后消失」的根因是**整块重画**。
+    """封面「出现两秒后消失」的根因是**整块重画**。
 
     分区爬虫补全剩余结果、清单爬虫按 rev 刷新，都在 2 秒内重画一次 grid ——
     每张 <img> 被销毁重建，第二轮请求一旦失败就被 onerror 隐藏。修法：
@@ -298,7 +304,7 @@ def test_cover_nodes_survive_incremental_updates():
 
 
 def test_probe_marks_duplicates_like_inbox():
-    """3.7.61：搜索结果要标出库里已有的作品，文案与收件箱一致。"""
+    """搜索结果要标出库里已有的作品，文案与收件箱一致。"""
     cards = _js_src("probecards")
     assert "probe-dup" in cards and "疑似重复：与「" in cards, "结果卡没有重复徽标"
     assert "is-dup" in cards
@@ -306,7 +312,7 @@ def test_probe_marks_duplicates_like_inbox():
 
 
 def test_data_i18n_attributes_have_explicit_values():
-    """3.6.117 回归钉：`data-i18n` 布尔简写（无值）会让 i18nApplyDom 首帧把文字清空——
+    """回归钉：`data-i18n` 布尔简写（无值）会让 i18nApplyDom 首帧把文字清空——
     用户报障"抽屉功能键都不显示字"的真凶（14 处静态标注全被清成空串）。
     所有标注必须带显式 key；i18n.js 同时须有空属性防御（双保险）。"""
     import re as _re
@@ -319,7 +325,7 @@ def test_data_i18n_attributes_have_explicit_values():
 
 
 def test_grid_delegation_dispatches_by_card_kind():
-    """`#grid` 的点击委托必须按卡类型分派（3.6.170）。
+    """`#grid` 的点击委托必须按卡类型分派。
 
     事故：分区视图（全部画师 / 同人分区 / 喜爱）的卡片**复用** `.circle-card` 样式，
     但没有 `dataset.group`，而委托无条件 `location.hash = '#/circle/' + enc(group)`
@@ -337,7 +343,7 @@ def test_grid_delegation_dispatches_by_card_kind():
 
 
 def test_originals_view_has_new_zone_card_on_top():
-    """同人分区视图首位必须有「新建分区」卡（3.6.170，用户要求：作品卡片形状、中间加号、下面文字）。"""
+    """同人分区视图首位必须有「新建分区」卡（用户要求：作品卡片形状、中间加号、下面文字）。"""
     home = _js_src("home")
     assert "function newOriginalCard" in home
     assert "grid2.appendChild(newOriginalCard())" in home
@@ -346,3 +352,35 @@ def test_originals_view_has_new_zone_card_on_top():
     i_add = home.index("grid2.appendChild(newOriginalCard())")
     i_loop = home.index("for (const a of sorted)")
     assert i_add < i_loop, "「新建分区」卡没有排在首位"
+
+
+def test_downloader_work_names_are_fully_expanded():
+    """下载器卡片里的作品名**必须完整显示**，不许截断成省略号。
+
+    用户 2026-11-01：「搜索下载器里的作品选项，其名称一定要彻底展开，而不是出现省略号」。
+    从前 `.probe-title` 是 `-webkit-line-clamp:4` + `overflow:hidden`：长标题第 5 行起变「…」，
+    而名字后半截往往正是汉化组 / [DL版] / 版本号这些"选哪一部"的决定性信息，截掉等于盲选。
+    """
+    css = open(os.path.join(PROG_DIR, "static", "style.css"), encoding="utf-8").read()
+    m = re.search(r"\.probe-title\{([^}]*)\}", css)
+    assert m, "style.css 里找不到 .probe-title 规则"
+    body = m.group(1)
+    assert "line-clamp" not in body, "作品名又被钳成 N 行了：%s" % body
+    assert "overflow:hidden" not in body, "作品名又被裁掉了：%s" % body
+    assert "white-space:normal" in body, "必须允许换行：%s" % body
+    assert "overflow-wrap:anywhere" in body, "日文长串没有空格，不加这条折不开：%s" % body
+
+
+def test_global_state_has_an_explicit_owner():
+    """全局 state 必须挂在 `window.App` 下，且只由 core.js 建立（Stage C3 第一步，）。
+
+    此前它是散在全局词法环境里的裸 `const state`：14 个分片都能读写，"谁拥有它"只存在于
+    惯例里。现在 `window.App.state` 是唯一持有者，其余分片继续用同一对象的别名 `const state`。
+    任何一个分片若自己再 `state = {...}` 重新绑定、或另建一个 window 级状态，这里就红。
+    """
+    core = _js_src("core")
+    assert "window.App.state = {" in core, "core.js 没把全局 state 挂到 window.App 下"
+    assert "const state = window.App.state;" in core, "core.js 缺别名行（其余分片靠它读写）"
+    offenders = [n for n in JS_ORDER if n != "core"
+                 if re.search(r"(?m)^\s*state\s*=\s*\{", _js_src(n))]
+    assert not offenders, "这些分片自己重新绑定了全局 state：%s" % offenders

@@ -87,22 +87,6 @@ def test_audio_streaming_range(lib_env):
     assert client.get(u + "&n=9").status_code == 404
 
 
-def test_folder_audio_work(lib_env):
-    circ = lib_env / "社团B"
-    d = circ / "音声文件夹"
-    d.mkdir(parents=True)
-    (d / "01.jpg").write_bytes(b"\xff\xd8\xff\xe0 fake-jpg")
-    (d / "track.wav").write_bytes(WAV)
-    (d / "track.lrc").write_bytes("[00:10.0]フォルダ版".encode("utf-8"))
-    app.get_library(force=True)
-    client = app.app.test_client()
-    m = client.get("/api/audio/manifest?group=" + quote("社团B") + "&work=" + quote("音声文件夹")).get_json()
-    assert m["ok"] and len(m["tracks"]) == 1
-    assert m["tracks"][0]["lrc"] == [[10000, "フォルダ版"]]
-    r = client.get("/audio?group=" + quote("社团B") + "&work=" + quote("音声文件夹") + "&n=0")
-    assert r.status_code == 200 and r.data == WAV
-
-
 def test_lrc_parse_offset_and_multitimestamp():
     data = "[ti:元数据行应被跳过]\n[offset:500]\n[00:01.00]第一句\n[00:05.50][00:09.00]第二句\n\n[00:12.3]第三句".encode("utf-8")
     lrc = app._parse_lrc_bytes(data)
@@ -111,3 +95,7 @@ def test_lrc_parse_offset_and_multitimestamp():
     # 空输入安全
     assert app._parse_lrc_bytes(b"") == []
     assert app._parse_lrc_bytes("纯文本无时间戳".encode("utf-8")) == []
+
+
+# ---------------- 文件夹作品的音频与歌词 ----------------
+

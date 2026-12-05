@@ -85,23 +85,30 @@ import kotlinx.coroutines.CoroutineScope
 @Composable
 internal fun AppBottomCapsule(s: AppState) {
     val sc = s.screen
-    if (sc is Screen.Home || sc is Screen.Resume || sc is Screen.Favorites || sc is Screen.Shelf) {
+    // 3.7.118：书架降为二级页（从抽屉进），不再出现在胶囊上，也不再让胶囊跟着它显示。
+    if (sc is Screen.Home || sc is Screen.Resume || sc is Screen.Favorites) {
         Box(Modifier.fillMaxSize().navigationBarsPadding(), contentAlignment = Alignment.BottomCenter) {
             BottomCapsule(active = when (sc) {
-                is Screen.Resume -> "resume"; is Screen.Favorites -> "favorites"
-                is Screen.Shelf -> "shelf"; else -> "home"
+                is Screen.Resume -> "resume"
+                // 3.7.119：本地模式没有「喜爱」这一格，越界页一律归首页指示器
+                is Screen.Favorites -> if (localMode) "home" else "favorites"
+                else -> "home"
             },
             onHome = { if (sc !is Screen.Home) s.goTab(Screen.Home) },
             onResume = { if (sc !is Screen.Resume) s.goTab(Screen.Resume) },
             onFavorites = { if (sc !is Screen.Favorites) s.goTab(Screen.Favorites) },
-            onShelf = { if (sc !is Screen.Shelf) s.goTab(Screen.Shelf) },
             modifier = Modifier.padding(bottom = 10.dp))
         }
     }
 }
 
+/* 3.7.117：本地模式下四张卡片的长按菜单（社团 / 画师 / 原作分区 / 作品）**一律不弹**——
+   里面每一项都是服务端写操作（删除、改名、解散、设封面、下载全部），本地模式没有可写的地方。
+   这里 return 而不是逐个禁用按钮：灰按钮会被当成"暂时不可用"，而这些入口在本地模式根本不该存在。 */
+
 @Composable
 internal fun AppCircleMenu(s: AppState) {
+    if (localMode) return
     s.delCircle?.let { (cname, anchor) ->
         val canManage = cname != "收件箱"   // i18n:data 收件箱=真实社团名
         CardActionPopup(card = anchor, showInfo = false, onDismiss = { s.delCircle = null },
@@ -186,6 +193,7 @@ internal fun AppDissolveDialog(s: AppState) {
 
 @Composable
 internal fun AppArtistMenu(s: AppState) {
+    if (localMode) return
     s.delArtist?.let { (aname, anchor) ->
         CardActionPopup(card = anchor, showInfo = false, onDismiss = { s.delArtist = null },
             onInfo = {}, onDelCover = null, onDownload = null, onSetCover = null, onDissolve = null, onDelete = null,
@@ -201,6 +209,7 @@ internal fun AppArtistMenu(s: AppState) {
 
 @Composable
 internal fun AppOriginalMenu(s: AppState) {
+    if (localMode) return
     s.origMenu?.let { (zname, anchor) ->
         CardActionPopup(card = anchor, showInfo = false, onDismiss = { s.origMenu = null },
             onInfo = {}, onDelCover = null, onDownload = null, onSetCover = null, onDissolve = null, onDelete = null,
@@ -266,19 +275,52 @@ internal fun AppArtistRenameDialog(s: AppState) {
 
 @Composable
 internal fun AppWorkMenu(s: AppState) {
+    // 3.7.118：本地模式的卡片菜单只剩「删除本地作品」——删首图 / 设封面 / 下载 / 删服务端
+    // 都是联网写操作，本地库里没有对应动作。删除是本地库唯一的清理手段，必须留。
+    if (localMode) { AppLocalWorkMenu(s); return }
     s.delWork?.let { (wgroup, wname, anchor) ->
         val sc = s.delWorkScope; val rg = s.delWorkRegion
         CardActionPopup(card = anchor, showInfo = true, compact = s.delWorkCompact,
             onDismiss = { s.delWork = null; s.delWorkScope = null; s.delWorkRegion = null; s.delWorkCompact = false },
             onInfo = { s.delWork = null; s.delWorkScope = null; s.delWorkRegion = null
                 s.nav(Screen.Info(wgroup, wname)) },
-            onDelCover = { s.askDelCover = true },
+            // 3.9.14：原来的「删除首页图片」确认框 → 平铺选页（勾任意几页一起删）
+            onDelCover = {
+                s.delWork = null; s.delWorkScope = null; s.delWorkRegion = null
+                s.nav(Screen.PagePick(wgroup, wname))
+            },
             onSetCover = if (sc != null && rg != null) ({ s.setCoverAndReload(sc, rg, wgroup, wname) }) else null,
+            // 3.9.14：主库作品也接上换源——与外部库同一条路（进搜索下载器自己挑源 → 下载 →
+            // 校验 → 替换），后端 `_resolve_refetch()` 会先查外部库、再查改名映射、最后查主库。
+            onRefetch = { s.delWork = null; s.delWorkScope = null; s.delWorkRegion = null
+                s.nav(Screen.Probe("author", jpBareTitle(wname), "wnacg", wgroup, wname)) },
             onDownload = if (s.online != false) ({ s.delWork = null; s.delWorkScope = null; s.delWorkRegion = null
                 if (!DownloadManager.enqueue(wgroup, wname)) s.appToast(AppI18n.s("该作品已在下载列表中")) }) else null) {
             s.deleteWorkAndReload(wgroup, wname)
         }
     }
+}
+
+/** 3.7.118 本地模式的卡片长按：确认后连作品文件与封面一起删，随即重投影首页与书架快照。
+ *  文案与书架页的删除弹窗同一套 key（同一件事不该有两套说法）。 */
+@Composable
+private fun AppLocalWorkMenu(s: AppState) {
+    val (g, w, _) = s.delWork ?: return
+    val key = "$g/$w"
+    if (LibraryStore.get(key) == null) { s.delWork = null; return }
+    AlertDialog(onDismissRequest = { s.delWork = null },
+        title = { Text(AppI18n.s("删除作品")) },
+        text = { Text(AppI18n.sf("确定删除「%1」？\n\n作品文件与封面将一并从手机存储删除，占用随即释放；服务器上的作品不受影响，日后可重新下载。", w)) },
+        confirmButton = {
+            TextButton(onClick = {
+                s.delWork = null
+                LibraryStore.remove(s.ctx, key)
+                s.refreshShelf()
+                s.localHome()        // 首页立刻少掉这一部（纯内存重投影，不发请求）
+                s.screenReload++     // 续读 / 分区页跟着刷新
+            }) { Text(AppI18n.s("删除"), color = Color(0xFFFF6B8B)) }
+        },
+        dismissButton = { TextButton(onClick = { s.delWork = null }) { Text(AppI18n.s("取消")) } })
 }
 
 @Composable
@@ -364,22 +406,6 @@ internal fun AppRemoveOriginalDialog(s: AppState) {
                 }) { Text(AppI18n.s("移除"), color = Color(0xFFFF6B8B)) }
             },
             dismissButton = { TextButton(onClick = { removeOriginalTarget = null }) { Text(AppI18n.s("取消")) } })
-    }
-}
-
-@Composable
-internal fun AppDelCoverDialog(s: AppState) {
-    if (s.askDelCover && s.delWork != null) {
-        val (dcGroup, dcWork, _) = s.delWork!!
-        AlertDialog(onDismissRequest = { s.askDelCover = false; s.delWork = null },
-            title = { Text(AppI18n.s("删除首页图片")) },
-            text = { Text(AppI18n.sf("确定删除作品「%1」的首页图片？\n\n将从压缩包内物理移除封面页（不可恢复），重扫后首页变为原第二页。", dcWork)) },
-            confirmButton = {
-                TextButton(onClick = { s.askDelCover = false; s.delWork = null; s.doDeleteCover(dcGroup, dcWork) }) {
-                    Text(AppI18n.s("删除"), color = Color(0xFFFF6B8B))
-                }
-            },
-            dismissButton = { TextButton(onClick = { s.askDelCover = false; s.delWork = null }) { Text(AppI18n.s("取消")) } })
     }
 }
 

@@ -63,8 +63,7 @@ function renderHome() {
     hs.textContent = tf('%1 个社团 · %2 部作品 · 个人本地文库 · 面板 v%3 · API %4',
       lib.groups.length, nW, state.config.version || '', state.config.apiLevel || 1);
   }
-  const label = fm === 'artists' ? t('全部画师') : fm === 'originals' ? t('同人分区')
-              : fm === 'loved' ? t('❤ 喜爱画师') : t('全部社团');
+  const label = fm === 'artists' ? t('全部画师') : fm === 'originals' ? t('同人分区') : t('全部社团');
   $('#viewHead').innerHTML =
     '<div style="padding:0 20px;display:flex;align-items:center;gap:10px;flex-wrap:wrap">' +
       '<h2 style="padding:0">' + esc(label) + ' <small id="countText"></small></h2>' +
@@ -111,6 +110,7 @@ function renderHome() {
       // 封面区：长按 = 唤出社团操作菜单（data-nocopy 让长按复制不介入）
       '<div class="circle-cover" data-nocopy>' + cover +
         (newN > 0 ? '<span class="rd-badge new" title="' + esc(tf('上次访问后新入库 %1 部', newN)) + '">' + esc(tf('有新 %1', newN)) + '</span>' : '') +
+        favHeartHtml('circle', g.name) +
       '</div>' +
       '<div class="circle-meta">' +
         '<div class="circle-name">' + esc(g.name) + '</div>' +
@@ -128,16 +128,14 @@ async function renderFeedPartition(mode) {
   hideGridEmpty();
   grid.innerHTML = '<div class="sub" style="grid-column:1/-1;padding:10px">' + esc(t('加载中…')) + '</div>';
   try {
-    if (mode !== 'artists' && mode !== 'originals' && mode !== 'loved') return;
+    if (mode !== 'artists' && mode !== 'originals') return;
     // 3.6.30 回归修复：3.3.0 加「喜爱画师」分区时把这里统一成了 /api/artists
     //（喜爱只需画师列表 + followed 过滤），顺手把原作分区的数据源也砍了 ——
     // 此后首页「原作分区」视图一直在拿**画师列表**当分区渲染（卡片 title 写着
     // "点击进入同人分区"，点进去却是画师名 → 空分区）。3.2.6 原本是对的。
-    // 「喜爱」仍走 /api/artists（只有它有 followed）。
     const d = await api(mode === 'originals' ? '/api/originals' : '/api/artists');
     if (state.view !== 'home' || feedMode() !== mode) return;      // 过期结果
     let items = mode === 'originals' ? (d.originals || []) : (d.artists || []);
-    if (mode === 'loved') items = items.filter(a => a.followed);
     const f = state.filter.trim().toLowerCase();
     let sorted = items.filter(a => !f || a.name.toLowerCase().includes(f));
     // 3.6.42 #45：原作分区的三档排序
@@ -154,8 +152,16 @@ async function renderFeedPartition(mode) {
       sorted = sorted.slice().sort((a, b) => {
         let r = key(b) - key(a);          // 默认降序
         if (feedSortAsc()) r = -r;        // 由少到多 / 由旧到新
-        return r !== 0 ? r : a.name.localeCompare(b.name);
+        return r !== 0 ? r
+          : cmpStr(sortKeyOf(a, a.name), sortKeyOf(b, b.name)) ||
+            cmpStr(String(a.name || ''), String(b.name || ''));
       });
+    }
+    // 「含水印」临时分区固定第一：服务端已排好，但用户切排序档时这里是前端重排的，
+    // 会被 works/latest/created 覆盖，所以再提一次。pinned 由 /api/originals 下发。
+    if (mode === 'originals') {
+      const pin = sorted.filter(a => a.pinned);
+      if (pin.length) sorted = pin.concat(sorted.filter(a => !a.pinned));
     }
     $('#countText').textContent = mode === 'originals'
       ? tf('（%1 个）', sorted.length) : tf('（%1 位）', sorted.length);
@@ -169,8 +175,7 @@ async function renderFeedPartition(mode) {
       const tip = document.createElement('div');
       tip.className = 'sub';
       tip.style.cssText = 'grid-column:1/-1;padding:10px';
-      tip.textContent = mode === 'artists' ? t('还没有画师数据') : mode === 'loved'
-          ? t('还没有喜爱的画师——切到「全部画师」，点格子右下角的 ❤ 即可喜爱')
+      tip.textContent = mode === 'artists' ? t('还没有画师数据')
           : t('还没有同人标签——导入时带 (同人名) 的作品会归到这里');
       grid2.appendChild(tip);
       return;
@@ -185,8 +190,9 @@ async function renderFeedPartition(mode) {
         ? '<img loading="lazy" src="' + coverUrl(a.cover_group, a.cover_work, (a.cover_mtime || 0) + '-' + (a.cover_pages || 0)) + '" alt="" onerror="this.closest(\'.circle-cover\').classList.add(\'noimg\')">'
         : '<div class="ph">' + (mode === 'originals' ? '🎴' : '👤') + '</div>';
       const followed = mode === 'loved' ? true : !!a.followed;
-      const heart = mode === 'originals' ? '' :
-        '<span class="artist-heart' + (followed ? ' on' : '') + '" data-fav="' + esc(a.name) + '" data-loved="' + (followed ? '1' : '0') + '" title="' + esc(followed ? t('取消喜爱') : t('喜爱')) + '">❤</span>';
+      // 3.7.133：画师/同人也用统一小爱心（画师走 /api/favorite kind=artist）
+      const heart = mode === 'originals'
+        ? favHeartHtml('original', a.name) : favHeartHtml('artist', a.name);
       d2.innerHTML =
         '<div class="circle-cover">' + cover + heart + '</div>' +
         '<div class="circle-meta">' +
@@ -198,18 +204,7 @@ async function renderFeedPartition(mode) {
       frag.appendChild(d2);
     }
     grid2.appendChild(frag);
-    grid2.querySelectorAll('.artist-heart').forEach(h => h.addEventListener('click', async ev => {
-      ev.stopPropagation();
-      const name = h.dataset.fav, loved = h.dataset.loved !== '1';
-      try {
-        const r = await api(loved ? '/api/follow' : '/api/follow/unfollow',
-          { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ author: name }) });
-        showToast(r.message || t('完成'));
-        h.classList.toggle('on', loved);
-        h.dataset.loved = loved ? '1' : '0';
-        if (mode === 'loved' && !loved) h.closest('.circle-card').remove();   // 喜爱分区里取消 → 移出卡片
-      } catch (e) { showToast(tf('%1：%2', t('失败'), e.message)); }
-    }));
+    bindFavHearts(grid2);
     // 卡片跳转是 `#grid` 上的**委托**（menu.js）：按 dataset.group / artist / original 分派。
     // 3.6.170 起不再逐卡 addEventListener —— 逐卡绑的那份会被委托覆盖成 `#/circle/undefined`，
     // 画师卡和同人卡因此点不进去（两处逻辑并存时，谁最后写 hash 谁说话）。

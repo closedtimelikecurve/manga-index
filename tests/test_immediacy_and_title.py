@@ -180,15 +180,15 @@ def test_cover_version_changes_after_delete_cover(env, monkeypatch):
 
 
 def test_crawl_status_incremental_log(tmp_path, monkeypatch):
-    """3.6.38 #35：日志区只回传**本次运行**产生的行（历史不再展示）；
+    """#35：日志区只回传**本次运行**产生的行（历史不再展示）；
     since 游标只回传新行；日志被轮转/截断时游标自动归零重来。"""
     log = tmp_path / "crawl_log.txt"
-    # 3.6.25：爬虫路径常量已拆到 services/crawl.py（字符串不可变），两个模块都要打桩
+    # 爬虫路径常量已拆到 services/crawl.py（字符串不可变），两个模块都要打桩
     import services.crawl as crawl_svc
     for mod in (app, crawl_svc):
         monkeypatch.setattr(mod, "_CRAWL_LOG_FILE", str(log))
         monkeypatch.setattr(mod, "_CRAWL_STATE_FILE", str(tmp_path / "nope.json"))
-    # 历史内容：本次任务开始前就在文件里——3.6.38 起不得出现在前端日志区
+    # 历史内容：本次任务开始前就在文件里——不得出现在前端日志区
     log.write_text("[09:00:00] 历史旧行\n", encoding="utf-8")
     c = app.app.test_client()
 
@@ -229,7 +229,7 @@ def test_crawl_status_incremental_log(tmp_path, monkeypatch):
     assert j4["logLines"] == ["[10:01:00] 新日志"]
 
 
-# ---------------------------------------------------------------- 3.6.11 逐字段模式：整标题内容全量入表 + 汉化组独立成栏
+# ---------------------------------------------------------------- 逐字段模式：整标题内容全量入表 + 汉化组独立成栏
 
 _FULL = ("[社团Y (画师Y)] 作品名 (C102) (オリジナル) 【汉化组Y】 "
          "[中国翻訳] [附加词条] (DL版)")
@@ -247,7 +247,7 @@ def _seed_full_title_work(env):
 
 def test_parse_info_translator_and_full_other_info(env):
     """逐字段模式：汉化组单独成栏，「其他信息」必须含整标题里其余**全部**有效内容。
-    3.6.11 前 other_info 只有待定词条，语言标记/其他括号都看不见也改不了。"""
+    前 other_info 只有待定词条，语言标记/其他括号都看不见也改不了。"""
     g, w = _seed_full_title_work(env)
     c = app.app.test_client()
     j = c.get("/api/parse-info", query_string={"group": g, "work": w}).get_json()
@@ -292,64 +292,7 @@ def test_supplement_info_translator_editable(env):
     assert "【新汉化组】" in j["newName"] and "【汉化组Y】" not in j["newName"], j["newName"]
 
 
-# ---------------------------------------------------------------- 3.6.11 逐字段模式：整标题内容全量入表 + 汉化组独立成栏
+# ---------------------------------------------------------------- 逐字段模式：整标题内容全量入表 + 汉化组独立成栏
 
 _FULL = ("[社团Y (画师Y)] 作品名 (C102) (オリジナル) 【汉化组Y】 "
          "[中国翻訳] [附加词条] (DL版)")
-
-
-def _seed_full_title_work(env):
-    d = env["root"] / "社团Y"
-    d.mkdir(exist_ok=True)
-    with zipfile.ZipFile(str(d / (_FULL + ".zip")), "w") as z:
-        z.writestr("01.jpg", b"\xff\xd8 fake")
-        z.writestr("02.jpg", b"\xff\xd8 fake")
-    app.get_library(force=True)
-    return "社团Y", _FULL
-
-
-def test_parse_info_translator_and_full_other_info(env):
-    """逐字段模式：汉化组单独成栏，「其他信息」必须含整标题里其余**全部**有效内容。
-    3.6.11 前 other_info 只有待定词条，语言标记/其他括号都看不见也改不了。"""
-    g, w = _seed_full_title_work(env)
-    c = app.app.test_client()
-    j = c.get("/api/parse-info", query_string={"group": g, "work": w}).get_json()
-    assert j["ok"] is True, j
-    assert j["translator"] == "汉化组Y", j
-    for term in ("中国翻訳", "附加词条", "DL版"):
-        assert term in (j["other_info"] or ""), f"「{term}」没进其他信息栏：{j['other_info']}"
-
-
-def test_supplement_info_roundtrip_keeps_every_term(env):
-    """原样提交（不动任何一栏）→ 整标题的每个有效段都还在，(DL版) 保持圆括号。"""
-    g, w = _seed_full_title_work(env)
-    c = app.app.test_client()
-    info = c.get("/api/parse-info", query_string={"group": g, "work": w}).get_json()
-    j = c.post("/api/supplement-info", json={
-        "group": g, "work": w,
-        "fields": {"event": info["event"], "circle": info["circle"],
-                   "personal": info["personal"], "title": info["title"],
-                   "original": info["original"], "translator": info["translator"],
-                   "other_info": info["other_info"]},
-    }).get_json()
-    assert j["ok"] is True, j
-    name = j["newName"]
-    assert "[社团Y (画师Y)]" in name and "作品名" in name and "(C102)" in name
-    assert "【汉化组Y】" in name, name
-    assert "[中国翻訳]" in name, name
-    assert "(DL版)" in name, name          # 原形态回填：圆括号不被改成方括号
-    assert "[附加词条]" in name, name
-
-
-def test_supplement_info_translator_editable(env):
-    """汉化组可编辑：填新值即以新值为准（不再沿用自动解析的旧值）。"""
-    g, w = _seed_full_title_work(env)
-    c = app.app.test_client()
-    info = c.get("/api/parse-info", query_string={"group": g, "work": w}).get_json()
-    j = c.post("/api/supplement-info", json={
-        "group": g, "work": w,
-        "fields": {"title": info["title"], "translator": "新汉化组",
-                   "other_info": info["other_info"]},
-    }).get_json()
-    assert j["ok"] is True, j
-    assert "【新汉化组】" in j["newName"] and "【汉化组Y】" not in j["newName"], j["newName"]

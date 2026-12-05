@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""services/crawl_run.py —— 全爬虫域的两段式任务引擎（3.7.58）。
+"""services/crawl_run.py —— 全爬虫域的两段式任务引擎。
 
 背景：分区爬取（`crawl_pick`）证明"先锁定作品 → 再集中下载 → 面板看进度"这条路
 比"一边搜一边下、进度只能靠日志文本反推"好用得多。这里把它推广到五个爬取任务
@@ -25,12 +25,12 @@ from concurrent.futures import TimeoutError as FuturesTimeout
 
 import common
 
-from common import crawl_log as _clog    # 3.6.156：services 层零 crawlers 顶层依赖
+from common import crawl_log as _clog    # services 层零 crawlers 顶层依赖
 from services import crawl as _state
 from services.crawl_fetch import DOWNLOADERS
 from services.crawl_lock import LOCKERS, Ctx, NoMatch, Skip
 
-KINDS = ("wnacg", "jm", "jmdl", "nh", "nhdl", "eh", "ext")   # 3.6.155 +外接下载器
+KINDS = ("wnacg", "jm", "jmdl", "nh", "nhdl", "eh", "ext")   # +外接下载器
 KIND_LABELS = {"wnacg": "wnacg 主下载", "jm": "JM 索引获取", "jmdl": "JM 直连获取",
                "nh": "N站索引获取", "nhdl": "N站直连获取", "eh": "E站直连获取",
                "ext": "外接下载器"}
@@ -184,7 +184,7 @@ def _done_entries(kind):
     out = set()
     for key, rec in (st.get("done") or {}).items():
         # 断点有两种历史形状：老 CLI 脚本写的是**字符串**（直接是词条），
-        # 3.7.58 起写的是 dict（含 entry/aid/title/file）。只认 dict 会
+        # 写的是 dict（含 entry/aid/title/file）。只认 dict 会
         # AttributeError → read_entries 抛出 → 清单爬虫点「启动」直接失败。
         if isinstance(rec, dict):
             out.add(str(rec.get("entry") or key).strip())
@@ -289,11 +289,11 @@ def _run(job):
     ctx = Ctx(kind, job["strict"])
     try:
         if kind == "ext":
-            _ext_prepare(job)                  # 3.6.155：条目即 URL，无锁定/封面阶段
+            _ext_prepare(job)                  # 条目即 URL，无锁定/封面阶段
         else:
             _lock_all(job, ctx)
             if not job["cancel"]:
-                _prepare_covers(job, ctx)      # 3.7.64：封面必须在下载前备好（阻塞）
+                _prepare_covers(job, ctx)      # 封面必须在下载前备好（阻塞）
         if not job["cancel"]:
             _download_all(job, ctx)
         _finish(job, "完成：成功 %d · 失败 %d%s"
@@ -333,7 +333,7 @@ def _finish(job, msg):
     _bump(job["kind"])
     _log(job["kind"], "==== " + msg + " ====")
     # 任务结束 → 撤销本次日志起点：/api/crawl/status 不再回传本次日志
-    # （与 3.6.38 的约定一致；监控面板是主视图，日志只在运行时有用）
+    # （与 约定一致；监控面板是主视图，日志只在运行时有用）
     _state.crawl_clear_log_cursor(job["kind"])
 
 
@@ -462,7 +462,7 @@ def _bytes(it, got, total):
 
 
 def _prepare_covers(job, ctx):
-    """下载前把封面**抓进缓存并等它们就绪**（3.7.64）。
+    """下载前把封面**抓进缓存并等它们就绪**。
 
     用户要求：集中爬取开始时封面必须已经加载好。此前是异步预热（`_warm_covers`）：
     下载一开始浏览器就来取图，撞上还没落盘的 URL 会拿到 404，`<img>` 随即被

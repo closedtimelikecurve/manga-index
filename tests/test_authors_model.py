@@ -28,6 +28,9 @@ def test_split_authors_separators():
     assert djc_parse.split_authors("A x B") == ["A", "B"]
     assert djc_parse.split_authors("A、B") == ["A", "B"]
     assert djc_parse.split_authors("A & B & C") == ["A", "B", "C"]
+    # 加号也是合作写法（实测 `[TwinBox (花花捲+草草饅)]`）
+    assert djc_parse.split_authors("A+B") == ["A", "B"]
+    assert djc_parse.split_authors("A ＋ B") == ["A", "B"]
 
 
 def test_split_authors_no_false_positive():
@@ -36,6 +39,9 @@ def test_split_authors_no_false_positive():
     assert djc_parse.split_authors("xenon") == ["xenon"]
     assert djc_parse.split_authors("hiten") == ["hiten"]
     assert djc_parse.split_authors("") == []
+    # 空格**不是**合作分隔符：`矢澤 おけ` 是姓+名，`Maki Tama` 这种不规范写法要人工判断
+    assert djc_parse.split_authors("矢澤 おけ") == ["矢澤 おけ"]
+    assert djc_parse.split_authors("Maki Tama") == ["Maki Tama"]
 
 
 def test_parse_filename_collab():

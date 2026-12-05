@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
-"""APP 端「抽屉黑字 / 语言·主题二级界面 / 取色器 / 图库」守卫（3.7.74）。
+"""APP 端「抽屉黑字 / 语言·主题二级界面 / 取色器 / 图库」守卫。
 
 用户报障四条，本文件守 APP 侧可判定部分：
 
 1. **抽屉里功能键不显示字（"还是黑底黑字"）**——两条独立根因：
-   ① 3.7.73 选预设/自定义色走 `Color(hex.toLong(16).toInt())`，6 位值的 alpha 段是 0
+   ① 选预设/自定义色走 `Color(hex.toLong(16).toInt())`，6 位值的 alpha 段是 0
       → ACCENT/ACCENT2 变**全透明**：选中的语言胶囊（字色 = ACCENT）、主题预设圆点
       （底色 = ACCENT2）整排消失，底部胶囊高亮 tab 的深色字压到透明指示条上 = 黑底黑字。
       修法：统一 `parseHexColor()`，6 位值补 `0xFF` alpha。
@@ -108,7 +108,7 @@ def test_app_root_provides_content_color():
 def test_app_accent_state_is_single_sourced():
     """主题色必须真的驱动全局 ACCENT/ACCENT2。
 
-    3.7.73 的 ThemePrefs 与 FeaturesCommon 各持一份 mutableStateOf，主题页只写自己那份，
+     ThemePrefs 与 FeaturesCommon 各持一份 mutableStateOf，主题页只写自己那份，
     全局 ACCENT **从未被写过**——选完配色整个 App 纹丝不动（用户："主题功能表现非常不理想"）。
     修法：状态唯一（留在读点最多的 FeaturesCommon），ThemePrefs 只做读写门面。"""
     common = _kt_code("FeaturesCommon")
@@ -164,7 +164,7 @@ def test_app_theme_gallery_hits_server_api():
     assert "fun refresh" in actions and "fun add" in actions, "主题动作层缺少刷新/添加"
 
 
-# ---------- ④ 3.6.124：二级页的系统返回键 ----------
+# ---------- ④ 二级页的系统返回键 ----------
 
 def test_app_secondary_screens_handle_system_back():
     """用户报「主题界面内不支持原路返回」：主题/语言/图库/下载四个二级页都没注册 BackHandler，
@@ -174,7 +174,7 @@ def test_app_secondary_screens_handle_system_back():
             "%s 没有处理系统返回键（按返回会直接退出 App）" % name
 
 
-# ---------- ⑤ 3.7.80：主题「自定义」档 ----------
+# ---------- ⑤ 主题「自定义」档 ----------
 
 def test_app_theme_has_custom_tier():
     """用户需求：预设只能展示，只有「自定义」档能调主副色。"""
@@ -185,14 +185,14 @@ def test_app_theme_has_custom_tier():
         "缺少档位落盘/存量推断（老用户的色值会被误判成霓虹粉）"
     screen = _kt_code("ThemeScreen")
     assert "ColorRowReadOnly" in screen, "预设档没有只读色行"
-    assert "ThemePrefs.preset == CUSTOM_ID" in screen, "没有按档位切换可编辑/只读"
+    assert "preset == CUSTOM_ID" in screen, "没有按档位切换可编辑/只读"
     assert 'PresetDot("自定义"' in screen, "预设区没有「自定义」档"
     assert "ThemeBgSection" not in screen, "主题页还内嵌着旧图库网格（与三级页重复）"
     assert not os.path.exists(os.path.join(KT_DIR, "ThemeGallery.kt")), \
         "ThemeGallery.kt 应已删除（内嵌网格唯一消费方已移除）"
 
 
-# ---------- ⑥ 3.7.80：图库按端槽位 + 启动同步 ----------
+# ---------- ⑥ 图库按端槽位 + 启动同步 ----------
 
 def test_app_theme_slot_is_per_client():
     """图库共用、选用按端：APP 的所有主题读写都必须带 client=app。"""
@@ -218,7 +218,7 @@ def test_app_gallery_highlight_and_builtin_guard():
     assert "if (item.builtin) null else onLongPress" in gallery, "内置图仍可长按删除"
 
 
-# ---------- ⑦ 3.7.81：背景图真的能看见了 ----------
+# ---------- ⑦ 背景图真的能看见了 ----------
 
 def test_app_screens_do_not_cover_theme_background():
     """用户报「手机端背景图根本不显示」：根容器画了图，但每个一级界面自己铺了一层
@@ -229,17 +229,17 @@ def test_app_screens_do_not_cover_theme_background():
         assert "fillMaxSize().background(Color(0xFF08060F))" not in src, \
             "%s 又给整屏铺了不透明底（会盖住根容器的主题背景图）" % name
     bg = _kt_code("ThemeBackground")
-    # 3.7.85：不透明度改为主题页滑条实时可调，默认值仍是 0.30（存量观感不变）
+    # 不透明度改为主题页滑条实时可调，默认值仍是 0.30（存量观感不变）
     assert "ThemePrefs.bgAlpha" in bg, "背景图没接可调不透明度"
     assert "DEFAULT_BG_ALPHA = 0.30f" in _kt_code("ThemePrefs"), "默认不透明度不是 0.30"
 
 
-# ---------- ⑧ 3.7.81：扫码走相机 + 删掉图片质量切换 ----------
+# ---------- ⑧ 扫码走相机 + 删掉图片质量切换 ----------
 
 def test_app_scan_uses_camera():
     """用户报「点扫码只能开相册」→ 主入口必须调相机。
 
-    3.7.83 起进一步改为**实时取景**（用户：拍照再识图不是现代做法），
+    进一步改为**实时取景**（用户：拍照再识图不是现代做法），
     所以这里改成"打开取景层"的契约，逐帧识别细节见 tests/test_app_qr_camera.py。"""
     qr = _kt_code("QrConnect")
     assert "QrScanScreen" in qr, "扫码没有打开实时取景层"
@@ -257,7 +257,7 @@ def test_app_image_quality_switch_removed():
     assert 'Api.imgMode = "auto"' in _kt_code("AppState"), "启动时没有强制走 auto"
 
 
-# ---------- ⑨ 3.7.82：背景每切一次都要生效 ----------
+# ---------- ⑨ 背景每切一次都要生效 ----------
 
 def test_app_theme_background_refreshes_on_every_change():
     """用户报「背景只能切一次」：换图是覆盖写同一个 theme_bg.img，Coil 默认按路径缓存，
@@ -269,10 +269,15 @@ def test_app_theme_background_refreshes_on_every_change():
 
 
 def test_app_topbar_is_opaque():
-    """用户需求②：顶部功能栏不要透出背景图。"""
+    """用户需求②：顶部功能栏不要透出背景图。
+
+    3.7.145 起 TopBar 并入统一顶栏壳，底色由 barTint 提供——它内部是
+    compositeOver(CARD_BG)，仍是不透明色（"不透"由 test_top_bars_are_tinted_but_opaque 守）。
+    """
     common = _kt_code("FeaturesCommon")
-    assert "Row(Modifier.fillMaxWidth().background(CARD_BG)" in common, \
-        "TopBar 没有实色底（背景图会从功能栏透出来）"
+    assert "AppTopBarShell {" in common, "TopBar 没走统一顶栏壳"
+    bars = _kt_code("AppBars")
+    assert "barTint(ACCENT_TINT)" in bars, "顶栏底色没走 barTint（会退回半透明/纯色）"
 
 def test_app_black_background_renders_as_black():
     """用户需求①：图库「纯黑」在 APP 端不能按 0.30 叠层画（那样只是暗一点，不是纯黑）。"""
@@ -300,15 +305,53 @@ def test_app_background_opacity_is_adjustable_and_live():
 def test_first_level_search_bars_pinned_titles_scroll():
     """需求②（含后续修正）：搜索栏固定在顶部；**标题行进滚动内容**（随内容滚走）。
 
-    此前按"文件里谁先出现"判位置——标题搬进网格后这条断言就没意义了。现在直接守
-    结构契约：搜索栏在页头；标题通过 `header = { … }` 作为网格首项传入。
+    3.7.142（用户需求③）把一级三屏的搜索栏合并成 Level1TopBar 并放到 pager 之外：
+    翻页时搜索栏不动、只换占位描述。所以这里守三件事：
+    1. 一级三屏自己不许再画搜索栏（画了就会跟着翻页平移）；
+    2. 顶栏由 RegionSearchBar.kt 的 Level1TopBar 提供，且在 Level1Pager 里排在 pager 之前；
+    3. 各屏标题仍通过 `header = { … }` 作为网格首项传入（随内容滚走）。
     """
-    expect = (("FavoritesScreen", "FavoritesTitle"),
-              ("ResumeScreen", "ResumeTitle"),
-              ("ShelfScreen", "ShelfTopHeader"))
-    for name, title in expect:
+    for name, title in (("FavoritesScreen", "FavoritesTitle"), ("ResumeScreen", "ResumeTitle")):
         src = _kt_code(name)
-        assert "RegionSearchBar(" in src, "%s 没有区域搜索栏" % name
+        assert "RegionSearchBar(" not in src, "%s 又自己画搜索栏了（会跟着翻页平移）" % name
         assert ("{ %s(" % title) in src, "%s 的标题行没作为 header 传给列表" % name
-        assert "item(span = { GridItemSpan(maxLineSpan) }) { header() }" in src, \
-            "%s 的标题行不是网格首项（不会随内容滚动，仍会常驻）" % name
+        assert "item(span = { GridItemSpan(maxLineSpan) }) { header() }" in src,             "%s 的标题行不是网格首项（不会随内容滚动，仍会常驻）" % name
+    # 二级页（本地书架）仍用自己的搜索栏 + 随滚标题
+    shelf = _kt_code("ShelfScreen")
+    assert "RegionSearchBar(" in shelf, "ShelfScreen 没有区域搜索栏"
+    assert "{ ShelfTopHeader(" in shelf, "ShelfScreen 的标题行没作为 header 传给列表"
+    bar = _kt_code("RegionSearchBar")
+    assert "internal fun Level1TopBar(" in bar, "没有一级页共用顶栏"
+    pager = _kt_code("Level1Pager")
+    assert pager.index("Level1TopBar(") < pager.index("HorizontalPager("),         "顶栏排在 pager 之后（会跟着翻页一起动）"
+
+def test_all_top_bars_share_one_shell():
+    """3.7.145（用户需求①）：所有页面顶栏统一样式，只许有一个外壳。
+
+    统一前同一个 App 里有四套顶栏：一级三屏 barTint 0.22 + 10/4 + 56dp 搜索药丸；
+    二级页无底色 + 16/12 + 18sp 标题；本地书架 0.16 + 10/4；设置页不算顶栏。
+    现在底色 / 内边距 / 内容行高只在 AppTopBarShell 里定义一次。
+    """
+    bars = _kt_code("AppBars")
+    shell = bars[bars.index("internal fun AppTopBarShell("):]
+    shell = shell[:shell.index(chr(10) + "}")]
+    assert "barTint(ACCENT_TINT)" in shell and "barTint(ACCENT2_TINT)" in shell, \
+        "顶栏底色不是统一值（barTint 默认浓度）"
+    assert "vertical = 4.dp" in shell, "顶栏内边距不是统一的 4dp"
+    assert "heightIn(min = TOP_BAR_CONTENT_H)" in shell, "顶栏没有统一内容行高"
+
+    # 一级 + 全部二级页都必须走同一个壳
+    for name in ("RegionSearchBar", "FeaturesCommon", "FeaturesCircle", "ArtistScreen",
+                 "FeaturesWorks", "InboxScreen", "StatsScreen", "DownloadsScreen"):
+        src = _kt_code(name)
+        assert "AppTopBarShell {" in src, f"{name} 的顶栏没走统一外壳"
+
+
+def test_resume_cards_have_favorite_heart():
+    """3.7.145（用户需求②）：续读卡补小爱心，规格与其它卡片一致（末行左文案、右爱心）。"""
+    src = _kt_code("ResumeScreen")
+    assert 'FavHeart("work", "$group/$work"' in src, "续读卡没有爱心"
+    body = src[src.index("private fun ResumeCard("):]
+    body = body[:body.index(chr(10) + "}")]
+    assert "FavHeart(" in body, "爱心没挂在续读卡本体上"
+    assert "Modifier.weight(1f))" in body, "末行文案没有让位（爱心会挤掉「读到 n 页」）"

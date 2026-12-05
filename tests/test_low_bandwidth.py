@@ -60,10 +60,12 @@ def _anim_gif(frames=3, w=800, h=800, transparency=None):
 @pytest.fixture()
 def env(tmp_path, monkeypatch):
     root = tmp_path / "lib"
-    d = root / "社团L" / "作品L"
+    d = root / "社团L"
     d.mkdir(parents=True)
-    (d / "01.jpg").write_bytes(_big_jpeg())
-    (d / "02.gif").write_bytes(_anim_gif())
+    # 3.7.124：作品只能是压缩包（文件夹作品已下线），两页装进包里
+    with zipfile.ZipFile(str(d / "作品L.zip"), "w") as z:
+        z.writestr("01.jpg", _big_jpeg())
+        z.writestr("02.gif", _anim_gif())
     monkeypatch.setattr(app, "INDEX_FILE", str(tmp_path / "library_index.json"))
     # 低带宽缓存目录是 panel.images 的可重绑定常量：打桩须打到真正读取它的模块
     monkeypatch.setattr(_images, "LOW_DIR", str(tmp_path / "low_cache"))  # 别往仓库里写缓存
@@ -204,7 +206,7 @@ def test_lowres_image_fallbacks(env):
 def test_pages_reports_low_flag(env, monkeypatch):
     """/api/pages 告诉客户端当前是不是低带宽发图（APP 可据此提示用户）。"""
     monkeypatch.setattr(_images, "_tailnet_direct_map", lambda ttl=20.0: {"100.101.102.104": False})
-    # 3.6.147：门禁改成 fail-closed —— 主令牌为空时非回环访问一律 401（旧版是放行）。
+    # 门禁改成 fail-closed —— 主令牌为空时非回环访问一律 401（旧版是放行）。
     # 这个用例只想测 low 标志，给它一个有效令牌即可，不必依赖"无令牌放行"。
     monkeypatch.setitem(app.CFG, "token", "bks-lowflag")
     app.get_library(force=True)

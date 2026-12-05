@@ -41,6 +41,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
@@ -137,7 +138,7 @@ private fun SearchResults(groups: List<Api.Group>, works: List<Api.WorkHit>,
             }
         }
         items(works, key = { "w" + it.group + "/" + it.work.name }) { h ->
-            SearchWorkCard(h, onOpenReader)
+            SearchWorkCard(h, onOpenReader, onOpenCircle)
         }
     }
 }
@@ -165,9 +166,12 @@ private fun SearchGroupCard(g: Api.Group, onOpenCircle: (String) -> Unit) {
     }
 }
 
-/** 搜索结果作品卡：封面 + 名称 + 社团标签（3.7.40 起长按复制）。 */
+/** 搜索结果作品卡：封面 + 名称 + 社团标签 + 末行（左页数/右爱心）。
+ *  3.7.137 统一规格：社团标签由纯文本改为可点 chip 跳社团页（此前点了没反应、
+ *  样式与其他作品卡不一致），并补齐末行——全卡片里唯一没有末行的作品卡。 */
 @Composable
-private fun SearchWorkCard(h: Api.WorkHit, onOpenReader: (String, String) -> Unit) {
+private fun SearchWorkCard(h: Api.WorkHit, onOpenReader: (String, String) -> Unit,
+                           onOpenCircle: (String) -> Unit) {
     Column(Modifier
         .clip(RoundedCornerShape(10.dp))
         .background(CARD_BG)
@@ -183,9 +187,17 @@ private fun SearchWorkCard(h: Api.WorkHit, onOpenReader: (String, String) -> Uni
         Column(Modifier.padding(8.dp)) {
             Text(h.work.name.dispWorkName(), color = TXT, fontSize = 12.sp,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text("🏢 ${h.group}", color = MUTED, fontSize = 10.sp,
+            Text("🏢 ${h.group}", color = ACCENT2, fontSize = 10.sp,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.tagCopy(h.group))   // 3.7.40：长按复制
+                modifier = Modifier.clip(RoundedCornerShape(999.dp))
+                    .background(Color(0x1AFFFFFF))
+                    .tagClickable(h.group) { onOpenCircle(h.group) }
+                    .padding(horizontal = 8.dp, vertical = 2.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(AppI18n.sf("%1 页", h.work.pages), color = MUTED, fontSize = 10.sp,
+                    modifier = Modifier.weight(1f))
+                FavHeart("work", "${h.group}/${h.work.name}", LocalContext.current)
+            }
         }
     }
 }

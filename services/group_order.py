@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""services/group_order.py —— 社团「最近入库」记账与排序（3.6.151 从 scan.py 拆出）。
+"""services/group_order.py —— 社团「最近入库」记账与排序（从 scan.py 拆出）。
 
 为什么单独成模块：`services/scan.py` 有效代码已顶到 400 行预算（拆出前 419 行），
 而这里四件事彼此自洽、且与"扫描文件系统"不是一回事——它们只管**排序语义**：
@@ -15,114 +15,126 @@ createdAt，「最近入库」与「创建时间」排出来一模一样。现�
 """
 import time
 
-from panel.host import h
-
 
 def group_arrival(name, works, created, content_mtime, commit=True, real_dir=True):
-    """「最近入库」时间 —— 只有**新增作品**才会把它推到现在。
+    """「最近入库」时间 —— 由入库事实**派生**，不再是累加器。
 
-    3.6.166：改成 **max(上一轮的值, DB 里该社团最新 added_at)**。
+    2026-11-12 起语义彻底变了：以前这是一本有状态的账（library_index.json 里
+    `{社团: {"n": 作品数, "at": 时间}}`），规则是"作品数涨了才推进 at，否则原样沿用"。
+    那套启发式有三个漏口，实测都踩过：
+      * 作品**改名/换归属**（key 变、数量不变）→ 新时间进不来；
+      * 账里的 `n` 与真实作品数一旦对不上（历史脏状态），从此再也判不出"新增"；
+      * 补了历史 `added_at` 之后账本不会自己追上 —— 2026-11-11 体检实测 5 个社团
+        落后 25~47 天（OrangeMaru、K.Y.HIRO、GSUS、23.4ド、風味本舖）。
 
-    原实现只在"作品数量增加"时推进，数量没涨就原样沿用——这条启发式有两个漏口：
-      * 作品被**改名/替换**（key 变了、数量不变）时新时间进不来；
-      * DB 里 added_at 明明更新了（用户报障实测：こけもも 库内最新入库 10-22，
-        面板仍停在 09-06），只要数量没变就永远不推进。
+    现在账本只做**镜像/兼容**（旧索引文件仍能读），真值来自 DB 事件表 `arrivals`：
+    `updated_at = MAX(arrivals.at)`，`services/db_sync._scan_sync_arrivals` 在每轮
+    扫描后把 `works.added_at` 镜像进去，事件只增不删。于是三条规则都由事实直接保证：
+    洗版不前进（不改 added_at → 没有新事件）、删作品不后退（事件不动 → MAX 不变）、
+    新作品必上浮（新事件 = 首次见到的时刻）。
 
-    `added_at` 是 db_sync 首次见到该作品时盖的章，重写内容/洗版不推进，本身就是
-    "作品什么时候进的库"的权威记录——直接拿它当下限，既准确又不违反"只改内容不该前进"。
-    DB 里还没有记录时（首扫、或本轮的扫描结果尚未同步进 DB）退回作品内容 mtime。
+    记录仍写回 `library_index.json` 的 "groups"，但那是**派生值**，随时可以由 DB 重算
+    （抬高 `ARRIVAL_VERSION` 会清掉它）。
 
-    记录持久化在 library_index.json 的 "groups" 里（{社团: {"n": 作品数, "at": 入库时间}}）。
-
-    `commit=False` = 只算出临时值、不记账：扫描阶段（build_group）用它，因为那时
-    `sync_scan` 还没跑，本轮新入库的作品在 DB 里还没有 `added_at`，只能退回文件 mtime——
-    而 mtime 说明不了"什么时候进的库"（从别处复制 / 下载工具保留服务器时间都会很旧）。
-    真正的记账在 `_apply_arrivals`：DB 同步**之后**再算一次，那时 added_at 已经就位。
+    `commit=False` = 只算出值、不写镜像：扫描阶段（build_group）用它，那时 `sync_scan`
+    还没跑，本轮新入库的作品在 DB 事件表里还没有记录。
 
     `real_dir` = 这是不是一个**真实的归档目录**（不是根目录散包拼出来的虚拟社团）。
     只有真实目录才谈得上"分区成立时间"——散包的 `created_at` 取的是作品文件 ctime，
-    拿它兜底等于又退回"内容时间"，正是 3.6.151 修掉的病。
+    拿它兜底等于又退回"内容时间"，正是 修掉的病。
     """
-    with h().INDEX_LOCK:
-        bucket = h().state.index.setdefault("groups", {})
-        prev = bucket.get(name)
-        n = len(works)
-        seed, born_used = _arrival_seed(name, created, content_mtime, works, real_dir)
-        if not isinstance(prev, dict) or "at" not in prev:
-            at = seed                               # 首次见到该社团：DB 优先，退回内容时间
-        elif n > int(prev.get("n") or 0):
-            # 作品数涨了 = 确实多了作品。推进值取 DB 里的 `added_at`（首次入库的章），
-            # 而不是 now()：既比 now() 准（能反映"这部其实是两天前下的、今天才扫描到"），
-            # 也不会像 mtime 那样被洗版/重写带跑。
-            at = max(float(prev.get("at") or 0.0), seed)
-        else:
-            # 数量没涨：改名 / 洗版 / 删除都不该让社团跑到上面去（用户 3.6.111 的明确要求）。
-            at = float(prev.get("at") or 0.0) or seed
-        # 3.6.169：**只有"分区成立时间"这一种更权威的证据**出现、且晚于记账时才纠正。
-        # 记账一旦写下就没人再看它——首轮扫描把回填的文件时间当成入库时间记下来之后，
-        # 数量不变就永远走上面那个 else，错值被永久冻住（实测「漫画喫茶瀬戸」停在 10-22，
-        # 而分区是 10-29 才成立的）。限定 born_used 是为了不把洗版/改名再放进来。
-        if born_used and seed > at:
-            at = seed
-        if commit:
-            bucket[name] = {"n": n, "at": at}
-        return at
+    import app
+    at, _born_used = _arrival_seed(name, created, content_mtime, works, real_dir)
+    # 整秒：`born`（分区登记时间）带亚秒小数，而 `sort_groups` 的键是 `int(round(...))`。
+    # 不取整的话，下发的 updatedAt 会比排序用的数多一点，客户端看到"编辑序不单调"
+    # （真库 SAKURAYA 曾比前一项大 0.2 秒却排在后面）。
+    at = int(round(float(at or 0.0)))
+    if commit:
+        with app.INDEX_LOCK:
+            bucket = app.state.index.setdefault("groups", {})
+            bucket[name] = {"n": len(works), "at": at}
+    return at
 
 
 def _arrival_seed(name, created, content_mtime, works=(), real_dir=True):
     """「最近入库」时间的下限（索引里还没有这个社团时就是全部依据）。
 
-    **首选 DB 里该社团最新一部作品的 `added_at`**（首次入库时间，db_sync 盖的章，
-    重写内容/洗版不推进）——全库唯一一处"作品什么时候进的库"的权威记录。
+    **首选 DB 事件表 `arrivals` 里该社团的 MAX(at)**（入库事件，只增不删，所以
+    删掉作品不会让社团沉下去）。事件由 `services/db_sync._scan_sync_arrivals` 从
+    `works.added_at` 镜像而来——那是"作品什么时候进的库"唯一的权威记录。
 
-    3.6.166：查 DB 要用**真实归档名**（DB 的 works.group_name 是目录名），而 `name`
+    查 DB 要用**真实归档名**（DB 的 arrivals.circle 是目录名），而 `name`
     是词条归一后的社团名——归并出来的虚拟社团两者不同，只用 name 查永远落空。
     所以把作品上记的 `_group` 一并拿来查，取最大值。
 
-    3.6.169：`added_at == mtime` 时它**不可信**。首建库回填是把文件 mtime 直接抄进
-    `added_at` 的（见 `services/db_sync._collect_group_works`），两个值相等就等于
-    "这条时间没有独立见证"，只说明文件内容生成于何时。真实症状：用户 10-29 新建
-    三个分区、把 10-22 下好的老作品移进去，`_adopt_work_path` 保留了 added_at，
-    于是这三个分区停在 10-22、排在 10-25 的 WASABI 后面。此时改用
-    **分区首次登记时间**（`circles.created_at`，首次扫描写入一次、复制文库不会改写）
-    与它取较大者：分区今天才成立，就该记今天。
+    `added_at` 是否可信由 **`added_src`** 判定（`first_seen` = 扫描盖的章，可信；
+    `backfill` = 抄的文件 mtime，只说明内容生成时间）。2026-11-11 之前这里靠
+    `added_at == mtime` 两个数相等来反推——那是猜测，同一个值被别的流程改写过就猜错。
 
     返回 `(时间, born_used)`：`born_used=True` 表示这个值**被"分区首次登记时间"推后过**
-    （即 `added_at` 只是回填抄写的文件时间，而分区其实是后来才成立的）。调用方靠它
-    决定要不要纠正已经写下的历史记账——只有这一种证据足够权威，洗版/改名都不算。
+    （即事件里的时间只是回填抄写的文件时间，而分区其实是后来才成立的）。
     """
+    import app
     names = {name}
     for w in works:
         g = w.get("_group")
         if g:
             names.add(g)
-    best, best_mtime, born = 0, 0, 0
+    best, best_src, born = 0, "backfill", 0
     for g in names:
         try:
-            ev = h().meta.group_seed(g)
+            ev = app.meta.group_seed(g)
         except Exception:                       # DB 未建表/未同步：不阻断扫描
-            h().log.exception("读取社团「最近入库」基准失败（DB）")
+            app.log.exception("读取社团「最近入库」基准失败（DB）")
             continue
         if ev["added"] > best:
-            best, best_mtime = ev["added"], ev["mtime"]
+            best, best_src = ev["added"], ev.get("src") or "backfill"
         if ev["born"] > born:
             born = ev["born"]
     if best:
-        # added_at 与文件 mtime 不等 = 它是"首次见到的时刻"，照原样用（3.6.151 的修复）。
-        if best != best_mtime:
+        # 扫描时盖的章：就是"什么时候进的库"，原样用。
+        if best_src == "first_seen":
             return float(best), False
-        # 相等 = 回填抄写，没有独立见证 → 用分区成立时间兜底。**只对真实目录**：
+        # 抄来的 mtime：没有独立见证 → 用分区成立时间兜底。**只对真实目录**：
         # 散包虚拟社团的 created 本身就是作品文件 ctime，拿它兜底等于退回内容时间。
-        if real_dir and born > best:
+        #
+        # 兜底还要看这个分区是不是**后来才出现的**（`library_baseline`）：整库首次建立
+        # 或整树复制时，几百个分区的 created_at 是同一天批量写进去的，拿它兜底就会把
+        # 它们压成同一个值、排序退化成名称序——正是 2026-10-27「742/742 同序」那次病。
+        # 只有明显晚于基线的分区，成立时间才是"这个社团新出现"的证据。
+        if real_dir and born > best and _born_is_late(born):
             return float(born), True
         return float(best), False
     return float(content_mtime or created or 0.0), False
 
 
+def _born_is_late(born):
+    """分区成立时间能不能当"这次入库"的证据。两个条件都要满足：
+
+    1. `born` 明显晚于整库基线（+1 天）—— 整库首次建立/整树复制时，几百个分区
+       在同一天被登记，那时成立的"分区"不代表任何一次入库；
+    2. 同一天登记的分区**不超过 3 个** —— 真库实测的批量登记是 288/238/94/38/16/11 个，
+       手工新建、单独导入的分区通常是 1~3 个。批量里的一员拿成立时间兜底，
+       等于把几十个社团压成同一个值，排序退化成名称序（2026-10-27 那次病）。
+
+    查不到基线（空库/DB 未就绪）时返回 True —— 保持旧行为，宁可多兜底一次。
+    """
+    import app
+    try:
+        base = app.meta.library_baseline()
+        if base and born <= base + 86400:
+            return False
+        return app.meta.born_batch_size(born) <= 3
+    except Exception:                       # DB 未建表/未同步：不阻断扫描
+        app.log.exception("读取分区登记分布失败（DB）")
+        return True
+
+
 def groups_prune(names):
     """清理已消失社团的入库记录（目录被删/改名后不再占用状态）。"""
-    with h().INDEX_LOCK:
-        bucket = h().state.index.setdefault("groups", {})
+    import app
+    with app.INDEX_LOCK:
+        bucket = app.state.index.setdefault("groups", {})
         for k in [k for k in bucket if k not in names]:
             bucket.pop(k, None)
 
@@ -132,29 +144,36 @@ def sort_groups(groups, mode="updated", order="desc"):
     created=档案创建时间 / count=作品数量。
     默认由新到旧、由多到少（desc）；order="asc" 即倒序（由旧到新 / 由少到多）。
 
-    3.6.151：**删掉 touched（最近更新）档**。它与 updated 只差"洗版算不算入库"，
+    **删掉 touched（最近更新）档**。它与 updated 只差"洗版算不算入库"，
     两档并排放在同一个排序条里，用户实际分不清哪个才是"我刚下载的排在前面"，
     明确要求彻底移除（前端档位、后端分支、文案一并吃掉；收到 touched 也按 updated 处理，
     旧前端缓存不会因此排错）。
 
-    3.6.166：**删掉 size（文件大小）档**。用户明确要求"作品大小排序只需要在分区内部
+    **删掉 size（文件大小）档**。用户明确要求"作品大小排序只需要在分区内部
     存在即可，社团排序不需要这个"——查重是逐部作品比体积，把整个社团按总字节排一遍
     没有任何使用场景。收到 size 也按 updated 处理（旧前端缓存不会因此排错）。
 
     名称升序作为补位：先按名称排一遍再稳定排序，所以同值时（含倒序）仍按名称升序，
     列表不会在刷新之间跳来跳去。
 
-    3.6.154：时间档改为**按整秒比较**。原先补位只在时间戳完全相等时生效，可首扫同一批
+    补位键是 **(sortName, 原名)** 两段（3.8.2）：`sortName` 是两端口唯一口径，但归一后
+    同名的两项（`ＡＢＣ` / `abc`）光比 `sortName` 分不出先后，得再比原名——网页
+    `cmpStr(sortKeyOf) || cmpStr(name)`、APP `SortName.compare` 都是这两段，
+    服务端若只用 `sortName`，同一秒并列时那两项的顺序就与两端相反。
+    判据见 `tests/fixtures/sort_vectors.json`。
+
+    时间档改为**按整秒比较**。原先补位只在时间戳完全相等时生效，可首扫同一批
     新社团的「最近入库」取 now()，彼此只差几微秒——等于永不相等，兜底形同虚设，
     顺序随扫描顺序抖（`test_corrupt_index_falls_back` 的顺序依赖就是这么暴露出来的）。
     取整后同一秒内按名称升序，同一份文库两次全量扫描得到同一个顺序。
     """
+    import app
     if mode == "created":
         key = lambda g: int(round(g.get("created_at", 0.0)))
     elif mode == "count":
         key = lambda g: len(g["works"])
     else:
         key = lambda g: int(round(g.get("updated_at", g.get("cover_mtime", 0.0))))
-    out = sorted(groups, key=lambda g: h().natural_key(g["name"]))
+    out = sorted(groups, key=lambda g: (app.sort_name(g["name"]), g["name"]))
     out.sort(key=key, reverse=(str(order).lower() != "asc"))
     return out

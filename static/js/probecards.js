@@ -65,34 +65,31 @@ function probePaint() {
 
 function probeBarHtml() {
   const n = probe.sel.size;
+  const rep = !!probe.replace;      // 3.9.1 换源：只能选一部，按钮改「下载并替换」
+  const count = tf('已选 <b id="probeSelN">%1</b> 部 / 共 %2 部', n, probe.works.length);
   return '<div class="probe-bar" id="probeBar">' +
-    '<span class="probe-count">' +
-      tf('已选 <b id="probeSelN">%1</b> 部 / 共 %2 部', n, probe.works.length) + '</span>' +
-    (probe.hasMore || probe.loadingMore
+    '<span class="probe-count">' + count + '</span>' +
+    (!rep && (probe.hasMore || probe.loadingMore)
       ? '<button type="button" class="back" id="probeMore">' +
         (probe.loadingMore ? esc(t('加载中…')) : '＋ ' + esc(t('加载更多'))) + '</button>' : '') +
-    '<button type="button" class="back" id="probeAll">' + esc(t('全选本页')) + '</button>' +
-    '<button type="button" id="probeStart" class="primary"' + (n ? '' : ' disabled') + '>⛏ ' + esc(t('联网获取')) + '</button>' +
-    '</div>';
+    (rep ? '' : '<button type="button" class="back" id="probeAll">' + esc(t('全选本页')) + '</button>') +
+    '<button type="button" id="probeStart" class="primary"' + (n ? '' : ' disabled') + '>' +
+      (rep ? '↓ ' + esc(t('下载并替换')) : '⛏ ' + esc(t('联网获取'))) +
+    '</button></div>';
 }
 
 function probeBindResults() {
   const grid = $('#grid');
   grid.querySelectorAll('.probe-cb').forEach(cb => cb.addEventListener('change', () => {
-    const aid = Number(cb.dataset.aid);
-    if (cb.checked) probe.sel.add(aid); else probe.sel.delete(aid);
-    cb.closest('.probe-card').classList.toggle('on', cb.checked);
-    probeSyncBar();
+    probeSetSel(Number(cb.dataset.aid), cb.checked, cb);
   }));
-  grid.querySelectorAll('.probe-card').forEach(card => card.addEventListener('click', ev => {
-    if (ev.target.tagName === 'INPUT') return;         // 点在勾选框上交给 change
-    const cb = card.querySelector('.probe-cb');
-    cb.checked = !cb.checked;
-    cb.dispatchEvent(new Event('change'));
-  }));
+  // 卡片本身是 <label for> 包裹 checkbox：浏览器会把卡内任意位置的点击转发给
+  // checkbox 并触发一次 change。**这里不要再手动 toggle** —— 手动 toggle + 原生
+  // 转发会互相抵消（3.9.1 实测：点卡片后按钮仍是灰的，因为勾选被切成"选→取消"）。
   const more = $('#probeMore');
   if (more) more.addEventListener('click', () => { probeLoadMore(); });
-  $('#probeAll').addEventListener('click', () => {
+  const all = $('#probeAll');
+  if (all) all.addEventListener('click', () => {
     // 3.7.61：库里已有的一律不选（与收件箱「一键入库跳过疑似重复」同一套规矩）
     const dups = probe.works.filter(w => w.dup).length;
     const pickable = probe.works.filter(w => !w.dup).map(w => w.aid);
@@ -102,6 +99,24 @@ function probeBindResults() {
     renderProbeResults();
   });
   $('#probeStart').addEventListener('click', probeStart);
+}
+
+/** 勾选写入。3.9.1：换源模式只允许选一部（选中新的自动取消旧的）。 */
+function probeSetSel(aid, on, cb) {
+  if (probe.replace && on) {
+    $('#grid').querySelectorAll('.probe-cb').forEach(o => {
+      if (o !== cb) {
+        o.checked = false;
+        const card = o.closest('.probe-card');
+        if (card) card.classList.remove('on');
+      }
+    });
+    probe.sel = new Set([aid]);
+  } else if (on) probe.sel.add(aid);
+  else probe.sel.delete(aid);
+  const self = cb.closest('.probe-card');
+  if (self) self.classList.toggle('on', on);
+  probeSyncBar();
 }
 
 function probeSyncBar() {

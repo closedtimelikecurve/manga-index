@@ -104,28 +104,6 @@ internal fun Api.exportManifest(group: String, work: String): Api.ExportManifest
 }
 
 
-/** 本机路径导入第一阶段（复制入库），确认删源时拿 stashId 调 importCommit。 */
-internal fun Api.importPath(sourceDir: String): Api.ImportPathResult {
-    val o = postJson("/api/import-path", JSONObject().put("source_dir", sourceDir))
-    val arr = o.optJSONArray("results")
-    val sb = StringBuilder(AppI18n.sf("导入结果：%1 个成功\n", o.optInt("imported")))
-    for (i in 0 until (arr?.length() ?: 0)) {
-        val r = arr!!.getJSONObject(i)
-        sb.append(r.optString("file")).append(" → ").append(r.optString("status"))
-        if (r.has("message")) sb.append("（").append(r.optString("message")).append("）")
-        sb.append('\n')
-    }
-    return Api.ImportPathResult(o.optInt("imported"), o.optInt("source_count"),
-        o.optString("stash_id"), sb.toString().trimEnd())
-}
-
-
-/** 本机路径导入第二阶段：把 stash 里的源文件直接删除（不进回收站，不可还原）。 */
-internal fun Api.importCommit(stashId: String): String =
-    postJson("/api/import-commit", JSONObject().put("stash_id", stashId))
-        .optString("message", AppI18n.s("已删除源文件"))
-
-
 /**
  * 断点续传下载（APP 3.0 本地书架）—— 重试外壳（3.7.43 拆出，原 69 行 / cc 33）：
  *   * 先写 `<dest>.part`，成功后原子 rename 到目标 —— 中途崩溃/断链绝不留半个包冒充成品；

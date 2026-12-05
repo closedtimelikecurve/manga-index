@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""工程纪律闸门（3.6.47）。
+"""工程纪律闸门。
 
 把 `scripts/quality_gate.py` 接进全量测试：**测试红 = 不合格**。
 规则与豁免流程见 `docs/engineering-discipline.md`；预算表在 `docs/quality-budget.json`。
@@ -77,3 +77,30 @@ def test_crawler_scripts_are_import_safe():
         if not (has_main and guarded):
             bad.append(name)
     assert not bad, "这些爬虫脚本缺少 main() 或 __main__ 守卫：%s" % bad
+
+
+def test_no_duplicate_definitions_in_tests():
+    """同一个测试文件里，同名函数只能定义一次。
+
+    `test_meta_store.py` 的两个 prune 用例各写了两遍（合并残留），pytest 收集时
+    **后一个覆盖前一个** —— 看起来 4 条，实际只跑 2 条，覆盖被悄悄砍半且没有任何提示。
+    同类残留当时共 5 个文件 13 处，逐字相同（用 AST + difflib 比对确认后才删）。
+
+    这条只查"同名"，不查内容：内容不同的同名同样是覆盖，一样要改。
+    """
+    import ast
+    import collections
+
+    bad = []
+    for name in sorted(os.listdir(os.path.join(ROOT, "tests"))):
+        if not name.endswith(".py"):
+            continue
+        path = os.path.join(ROOT, "tests", name)
+        tree = ast.parse(open(path, encoding="utf-8").read())
+        counts = collections.Counter(
+            n.name for n in tree.body
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)))
+        dup = sorted(k for k, v in counts.items() if v > 1)
+        if dup:
+            bad.append((name, dup))
+    assert not bad, "同一测试文件里重复定义（后者会覆盖前者）: %s" % bad

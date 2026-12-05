@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""services/pair_target.py —— 配对二维码的「远程可达地址」探测（3.6.129）。
+"""services/pair_target.py —— 配对二维码的「远程可达地址」探测。
 
 用户报障：二维码只吐本机回环（127.0.0.1），手机扫了等于连手机自己，永远连不上。
 本模块只回答一个问题：**这台机器现在有没有手机真正能到达的地址；有就配二维码，没有就不配。**
@@ -20,7 +20,7 @@
 所以二维码里的端口**不能**取当前页面的端口（从本地页打开时会编出连不上的 8765），
 而是按 `config.port → 8766 → 页面端口` 逐个 **TCP 探测**，用第一个真的在监听的。
 
-**协议（3.6.148）**：候选地址默认全是 `http://`；只有一条会变成 `https://`——用户
+**协议**：候选地址默认全是 `http://`；只有一条会变成 `https://`——用户
 自己写的 `pair_url`（第 1 条判定，自带协议），或"页面本身就是 https"（第 2 条判定，
 `scheme` 由 `routes/pair._scheme` 判出来）。隧道与局域网 IP 候选永远是 http：
 它们没有 TLS 入口，编成 https 只会让手机连不上。
@@ -54,10 +54,10 @@ IFACE_HINTS = {
 CGNAT = ipaddress.ip_network("100.64.0.0/10")   # Tailscale 固定用这个段
 IPV4_RE = re.compile(r"\b(\d{1,3}(?:\.\d{1,3}){3})\b")
 
-# 远程服务专用端口（与 launcher_core.REMOTE_PORT 一致）。
+# 远程服务专用端口（`desktop/rt.py` 的 REMOTE_PORT 与 `routes/pair.py` 都用这个值）。
 # 本项目是"双实例"运行：本地 8765 **只绑 127.0.0.1**、远程 8766 才绑 0.0.0.0。
 # 因此**绝不能**把"当前页面的端口"直接编进二维码——从 127.0.0.1:8765 打开面板时，
-# 那个端口手机根本连不上（3.6.129 第一版就踩了这个坑，用户看到码里写着 8765）。
+# 那个端口手机根本连不上（第一版就踩了这个坑，用户看到码里写着 8765）。
 DEFAULT_REMOTE_PORT = 8766
 PROBE_TIMEOUT = 0.6
 
@@ -235,7 +235,7 @@ def _by_override(override):
 def _by_host(host_header, port, scheme="http"):
     """页面 host 本身不是回环 → 以它为地址（协议由调用方给，见 `routes/pair._scheme`）。
 
-    3.6.148（HTTPS）：`scheme="https"` 时**不补端口**。TLS 终结层（Tailscale serve /
+    （HTTPS）：`scheme="https"` 时**不补端口**。TLS 终结层（Tailscale serve /
     nginx 反代）把外面的 :8766 收在 443 上，Host 头里没有端口——照着 http 的老逻辑
     补成 `https://域名:8766`，手机就连不上了。反代在非 443 端口时 Host 头自带 `:8443`，
     走"已经带端口"的分支，不会被误判。"""

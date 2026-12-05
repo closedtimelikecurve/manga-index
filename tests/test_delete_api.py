@@ -49,7 +49,7 @@ def test_delete_work(lib_env):
     lib = _lib(lib_env)
     rev0 = int(app.state.lib.get("rev") or 0)
     c = app.app.test_client()
-    # 3.6.12：分组改按圈子名，目录「社团D (画师D)」的作品归入圈子「社团D」
+    # 分组改按圈子名，目录「社团D (画师D)」的作品归入圈子「社团D」
     r = c.post("/api/delete", json={"group": "社团D", "work": "[社团D (画师D)] 作品D"})
     assert r.status_code == 200 and r.get_json()["ok"] is True
     assert len(lib_env["deleted"]) == 1
@@ -82,7 +82,7 @@ def test_delete_work_404(lib_env):
 def test_delete_circle_whole_dir(lib_env):
     _lib(lib_env)
     c = app.app.test_client()
-    # 3.6.12：目录「社团D (画师D)」归到虚拟圈子「社团D」，整目录删除回退到其作品共同父目录
+    # 目录「社团D (画师D)」归到虚拟圈子「社团D」，整目录删除回退到其作品共同父目录
     r = c.post("/api/delete-circle", json={"group": "社团D"})
     assert r.status_code == 200 and r.get_json()["ok"] is True
     assert len(lib_env["deleted"]) == 1

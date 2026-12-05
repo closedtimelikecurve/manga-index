@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""services/crawl_lock.py —— 爬取任务的第一阶段「锁定」（3.7.58）。
+"""services/crawl_lock.py —— 爬取任务的第一阶段「锁定」。
 
 把清单里的一条词条解析成**具体作品**：站点 id、标题、封面。只查不下载——
 这样"哪些词条其实找不到作品"在下载开始前就暴露出来，面板也能先摆出一张张带封面的
@@ -8,7 +8,7 @@
 五个任务的差别只在这一步（wnacg 直接匹配 / JM 索引先取专辑名 / N站索引先解析 ID /
 直连模式锁定专辑或画廊），下载统一在 `crawl_fetch.py`。
 """
-from common import crawl_log as _clog    # 3.6.156：services 层零 crawlers 顶层依赖
+from common import crawl_log as _clog    # services 层零 crawlers 顶层依赖
 
 
 class NoMatch(Exception):

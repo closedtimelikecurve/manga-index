@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """AI 实测专用：一键起/停「测试模式」面板实例（工程纪律 §4.8b 的配套工具）。
 
-测试模式 = app.py `--safe-images`（3.6.118）：/cover /page /api/crawl/probe/cover
+测试模式 = app.py `--safe-images`：/cover /page /api/crawl/probe/cover
 三个端点对任意参数一律回 static/img/placeholder.png——浏览器截图只含占位图，
 不暴露文库内容，不会触发多模态审查截断会话。
 

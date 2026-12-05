@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""panel/naming.py —— 「增补信息 → 规范文件名」的纯函数层（3.6.45 结构重构 Stage4）。
+"""panel/naming.py —— 「增补信息 → 规范文件名」的纯函数层（结构重构 Stage4）。
 
 为什么单独成模块：这条规则原来是 `app.api_supplement_info` 方法体里 70 多行顺序代码，
 与 Flask 请求、find_work、_apply_rename 搅在一起，圈复杂度 90（全仓最高），

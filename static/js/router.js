@@ -97,6 +97,13 @@ function route() {
   try { _routeInner(prev); } finally { _lastRoute = location.hash || '#/'; }
 }
 
+/** 搜索下载器的「替换目标」：#/probe?rg=<社团>&rw=<作品>（外部库「重新获取」带进来）。
+ *  只有 rw 存在才算替换模式 —— 普通的分区爬取没有它，行为保持原样。 */
+function probeRouteTarget(qp) {
+  const work = qp.get('rw') || '';
+  return work ? { group: qp.get('rg') || '', work: work } : null;
+}
+
 function _routeInner(prev) {
   rememberScroll();
   const h = location.hash;
@@ -106,7 +113,8 @@ function _routeInner(prev) {
       const qp = new URLSearchParams(h.slice(h.indexOf('?') + 1));
       state.view = 'probe';
       state.circleName = null; state.tagType = state.tagName = null;
-      renderProbe(qp.get('kind') || 'author', qp.get('term') || '', qp.get('site') || 'wnacg');
+      renderProbe(qp.get('kind') || 'author', qp.get('term') || '', qp.get('site') || 'wnacg',
+        probeRouteTarget(qp));
       hideHomeSections();
       return;
     }
@@ -153,6 +161,11 @@ function _routeInner(prev) {
     state.view = 'inbox';
     state.circleName = null; state.tagType = state.tagName = null;
     renderInbox();
+  } else if (h.startsWith('#/extlib')) {
+    // 外部库（另一个磁盘目录）：#/extlib 是社团封面墙，#/extlib/<社团> 进该社团的作品封面墙
+    state.view = 'extlib';
+    state.circleName = null; state.tagType = state.tagName = null;
+    renderExtlib(h.startsWith('#/extlib/') ? decodeHashSeg(h.slice('#/extlib/'.length)) : '');
   } else if (h.startsWith('#/import')) {
     state.view = 'import';
     state.circleName = null; state.tagType = state.tagName = null;
@@ -239,7 +252,8 @@ function _routeInner(prev) {
     const qp = new URLSearchParams(h.slice(h.indexOf('?') + 1));
     state.view = 'probe';
     state.circleName = null; state.tagType = state.tagName = null;
-    renderProbe(qp.get('kind') || 'author', qp.get('term') || '', qp.get('site') || 'wnacg');
+    renderProbe(qp.get('kind') || 'author', qp.get('term') || '', qp.get('site') || 'wnacg',
+      probeRouteTarget(qp));
   } else if (h.startsWith('#/crawl')) {
     // 爬虫管理（wnacg 定向爬取 / jm ID / 失败重试）
     state.view = 'crawl';
@@ -291,4 +305,38 @@ async function navSyncLib() {
     updateStatus();
     route();          // 以新数据重渲染当前视图
   } catch (e) { /* 静默：切换时的后台刷新失败不打扰用户 */ }
+}
+
+/* ---------- 3.6.193 文库变动常驻探针（每 15 秒） ----------
+   3.6.192 起"社团降级为画师"的后台归位会在扫描后自动搬目录，随后 rev 变化。
+   此前网页只在**导航时**才同步（navSyncLib 由 route() 调度），于是停在首页/社团页
+   不动就永远看不到变化：点进去还是旧社团，或者旧社团点开一片空白。
+   理论依据是安卓端的 syncFromServer 轮询——这里补上网页这一半。
+
+   三条纪律：
+   · 标签页不可见不探（后台标签页零开销，省电优先）；
+   · 重扫进行中不拉全量（等这一轮扫完，下一拍自然拿到新数据）；
+   · 阅读器打开时**只换数据不重绘**——重绘会把读者正在看的那一页冲掉。 */
+const LIB_POLL_MS = 15000;
+let _libPollTimer = null;
+
+function startLibPoll() {
+  if (_libPollTimer) return;
+  _libPollTimer = setInterval(libPollTick, LIB_POLL_MS);
+}
+
+async function libPollTick() {
+  if (document.visibilityState !== 'visible' || !state.lib) return;
+  try {
+    if (typeof reader !== 'undefined' && reader.open) return;   // 阅读中：退出阅读器后自然用新数据
+    const m = await api('/api/library/meta');
+    if (m.scanning) return;
+    if (m.rev === state.lib.rev && m.scanned_at === state.lib.scanned_at) return;
+    const d = await api('/api/library');
+    if (d.status === 'scanning') return;
+    if (d.rev === state.lib.rev && d.scanned_at === state.lib.scanned_at) return;
+    state.lib = d;
+    updateStatus();
+    route();          // 就地重绘当前视图；滚动位置由 restoreScroll 保住
+  } catch (e) { /* 静默：常驻探针失败绝不能打扰用户，下一拍再试 */ }
 }

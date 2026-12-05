@@ -88,6 +88,8 @@ fun InfoScreen(group: String, work: String, onBack: () -> Unit) {
     }
 
     BackHandlerOn(onBack)
+    // 3.7.125 补信息与归档分离：收件箱里的增补信息只规范化改名（归档走「确认入库」）
+    val inInbox = group == "收件箱"   // i18n:data 收件箱=真实社团名
     Column(Modifier.fillMaxSize()) {
         TopBar(AppI18n.s("✏ 增补信息"), onBack)
         if (loading) {
@@ -95,7 +97,7 @@ fun InfoScreen(group: String, work: String, onBack: () -> Unit) {
                 CircularProgressIndicator(color = ACCENT)
             }
         } else {
-            InfoForm(mode, fullTitle, error, saving, info.file,
+            InfoForm(mode, fullTitle, error, saving, info.file, inInbox,
                 fields = InfoFields(info.uncensored, info.event, info.circle, info.personal,
                     info.title, info.original, info.translator, info.otherInfo),
                 onMode = { mode = it; error = "" },
@@ -103,21 +105,22 @@ fun InfoScreen(group: String, work: String, onBack: () -> Unit) {
                 onFields = { f -> info = info.copy(uncensored = f.uncensored, event = f.event,
                     circle = f.circle, personal = f.personal, title = f.title,
                     original = f.original, translator = f.translator, otherInfo = f.otherInfo) },
-                onSave = { doInfoSave(scope, ctx, group, work, mode, fullTitle, info,
+                onSave = { doInfoSave(scope, ctx, group, work, mode, fullTitle, info, inInbox,
                     { saving = it }, { error = it }, onBack) })
         }
     }
 }
 
-/** 增补信息保存（3.7.46 从 InfoScreen 抽出的嵌套 save）：整标题走服务端解析，逐字段走词条重组。 */
+/** 增补信息保存（3.7.46 从 InfoScreen 抽出的嵌套 save）：整标题走服务端解析，逐字段走词条重组。
+ *  3.7.125 收件箱内只规范化改名、不归档（inInbox 只影响失败提示的动词）。 */
 private fun doInfoSave(scope: CoroutineScope, ctx: android.content.Context,
                        group: String, work: String, mode: String, fullTitle: String,
-                       info: InfoData, onSaving: (Boolean) -> Unit,
+                       info: InfoData, inInbox: Boolean, onSaving: (Boolean) -> Unit,
                        onError: (String) -> Unit, onBack: () -> Unit) {
-    if (mode == "title") {                       // 整标题：整串交给服务端解析 → 规范化 → 归档
+    if (mode == "title") {                       // 整标题：整串交给服务端解析 → 规范化（归档在收件箱外）
         if (fullTitle.isBlank()) { onError(AppI18n.s("请输入完整标题")); return }
         onSaving(true); onError("")
-        saveByTitle(scope, ctx, group, work, fullTitle.trim(), onBack, onError)
+        saveByTitle(scope, ctx, group, work, fullTitle.trim(), inInbox, onBack, onError)
         return
     }
     if (info.title.isBlank()) { onError(AppI18n.s("请至少填写名称")); return }
@@ -135,11 +138,12 @@ private data class InfoFields(val uncensored: Boolean, val event: String, val ci
 
 /**
  * 增补信息表单（3.7.43 从 InfoScreen 拆出）：模式切换 + 逐字段/整标题两种录入 +
- * 错误 + 保存按钮。
+ * 错误 + 保存按钮。3.7.125 inInbox：收件箱内文案分流（只规范化、归档走「确认入库」）。
  */
 @Composable
 private fun InfoForm(mode: String, fullTitle: String, error: String, saving: Boolean,
-                     curFile: String, fields: InfoFields, onMode: (String) -> Unit,
+                     curFile: String, inInbox: Boolean,
+                     fields: InfoFields, onMode: (String) -> Unit,
                      onFullTitle: (String) -> Unit, onFields: (InfoFields) -> Unit,
                      onSave: () -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
@@ -156,13 +160,24 @@ private fun InfoForm(mode: String, fullTitle: String, error: String, saving: Boo
             Text(error, color = ERR, fontSize = 12.sp,
                 modifier = Modifier.padding(top = 8.dp))
         }
-        Text(if (mode == "title")
+        Text(if (inInbox)
+            if (mode == "title") AppI18n.s("整标题模式：整串粘贴完整标题，程序自动判定各部分词条并规范化命名，留在收件箱——归档请用「确认入库」。")
+            else AppI18n.s("留空的字段自动沿用文件名解析值；保存后按词条重组规范文件名、留在收件箱——归档请用「确认入库」。")
+            else if (mode == "title")
             AppI18n.s("整标题模式：整串粘贴完整标题，程序自动判定各部分词条并归档到对应社团。")
             else AppI18n.s("留空的字段自动沿用文件名解析值；保存后按词条重组文件名并归档到对应社团。"),
             color = MUTED, fontSize = 11.sp, modifier = Modifier.padding(top = 10.dp))
+        // 保存按钮：收件箱里两种模式都只叫「保存」（归档是收件箱列表里另一个动作）。
+        // 每个分支直接过 s('字面量')——i18n 缺口报表只认这种写法（同网页 detail.js 的处理）。
+        val label = when {
+            saving -> AppI18n.s("保存中…")
+            inInbox -> AppI18n.s("保存")
+            mode == "title" -> AppI18n.s("解析并归档")
+            else -> AppI18n.s("保存并归档")
+        }
         Button(onClick = onSave, enabled = !saving,
             modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
-            Text(if (saving) "保存中…" else if (mode == "title") AppI18n.s(AppI18n.s(AppI18n.s(AppI18n.s(AppI18n.s(AppI18n.s("解析并归档")))))) else AppI18n.s(AppI18n.s(AppI18n.s(AppI18n.s(AppI18n.s(AppI18n.s("保存并归档")))))))
+            Text(label)
         }
     }
 }
@@ -222,9 +237,9 @@ private fun InfoTitleMode(fullTitle: String, onFullTitle: (String) -> Unit) {
         modifier = Modifier.padding(top = 8.dp))
 }
 
-/** 整标题模式保存（3.7.43 提为模块级）：整串交给服务端解析 → 规范化 → 归档。 */
+/** 整标题模式保存（3.7.43 提为模块级）：整串交给服务端解析 → 规范化（3.7.125 收件箱内不归档）。 */
 private fun saveByTitle(scope: CoroutineScope, ctx: android.content.Context,
-                        group: String, work: String, fullTitle: String,
+                        group: String, work: String, fullTitle: String, inInbox: Boolean,
                         onBack: () -> Unit, onError: (String) -> Unit) {
     scope.launch {
         try {
@@ -232,7 +247,8 @@ private fun saveByTitle(scope: CoroutineScope, ctx: android.content.Context,
             android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_LONG).show()
             onBack()
         } catch (e: Exception) {
-            onError(AppI18n.sf("归档失败：%1", e.message))
+            onError(if (inInbox) AppI18n.sf("保存失败：%1", e.message)
+                    else AppI18n.sf("归档失败：%1", e.message))
         }
     }
 }
@@ -257,89 +273,4 @@ private fun InfoField(label: String, value: String, onChange: (String) -> Unit) 
     OutlinedTextField(value, onChange, label = { Text(label) }, singleLine = true,
         colors = appFieldColors(),
         modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp))
-}
-
-/* ---------------- 词条黑名单页 ---------------- */
-@Composable
-fun BlacklistScreen(onBack: () -> Unit, onSaved: () -> Unit) {
-    val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var loading by remember { mutableStateOf(true) }
-    var saving by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf("") }
-    var builtin by remember { mutableStateOf(listOf<String>()) }
-    var custom by remember { mutableStateOf("") }
-    var exempt by remember { mutableStateOf("") }
-
-    LaunchedEffect(Unit) {
-        try {
-            val (b, c, e) = withContext(Dispatchers.IO) { Api.blacklistGet() }
-            builtin = b; custom = c.joinToString("\n"); exempt = e.joinToString("\n")
-        } catch (e: Exception) {
-            error = e.message ?: e.toString()
-        }
-        loading = false
-    }
-
-    BackHandlerOn(onBack)
-    Column(Modifier.fillMaxSize()) {
-        TopBar(AppI18n.s("🚫 词条黑名单"), onBack)
-        when {
-            loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = ACCENT2)
-            }
-            error.isNotEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(AppI18n.sf("加载失败：%1", error), color = Color(0xFFFF5ED0), fontSize = 13.sp)
-            }
-            else -> BlacklistForm(builtin, custom, exempt, saving,
-                onCustom = { custom = it }, onExempt = { exempt = it },
-                onSave = { saveBlacklist(scope, ctx, custom, exempt, { saving = it }, onSaved) })
-        }
-    }
-}
-
-/** 黑名单表单（3.7.43 从 BlacklistScreen 拆出）：内置展示 + 两个多行输入 + 保存。 */
-@Composable
-private fun BlacklistForm(builtin: List<String>, custom: String, exempt: String,
-                          saving: Boolean, onCustom: (String) -> Unit, onExempt: (String) -> Unit,
-                          onSave: () -> Unit) {
-    Column(Modifier.fillMaxSize()
-        .verticalScroll(rememberScrollState())
-        .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Text(AppI18n.s("内置（不可删）：") + builtin.joinToString("、"),
-            color = Color(0xFF9A8FB8), fontSize = 12.sp)
-        Text(AppI18n.s("自定义黑名单（每行一条，子串命中、不区分大小写）"),
-            color = Color(0xFFF2EEFA), fontSize = 13.sp)
-        OutlinedTextField(custom, onCustom, modifier = Modifier.fillMaxWidth(),
-            minLines = 4, colors = appFieldColors(),
-            placeholder = { Text(AppI18n.s("每行一条"), color = Color(0xFF6B5F8A)) })
-        Text(AppI18n.s("豁免名单（命中豁免的词条即使撞上黑名单也照常采纳，如 Digital Lover）"),
-            color = Color(0xFFF2EEFA), fontSize = 13.sp)
-        OutlinedTextField(exempt, onExempt, modifier = Modifier.fillMaxWidth(),
-            minLines = 3, colors = appFieldColors(),
-            placeholder = { Text(AppI18n.s("每行一条"), color = Color(0xFF6B5F8A)) })
-        Button(onClick = onSave, enabled = !saving, modifier = Modifier.fillMaxWidth()) {
-            Text(if (saving) AppI18n.s("保存中…") else AppI18n.s("保存（保存后自动重扫生效）"))
-        }
-    }
-}
-
-/** 保存词条黑名单（3.7.48 从 BlacklistScreen 的 onSave 抽出）。 */
-private fun saveBlacklist(scope: CoroutineScope, ctx: Context, custom: String, exempt: String,
-                          onSaving: (Boolean) -> Unit, onSaved: () -> Unit) {
-    onSaving(true)
-    scope.launch {
-        try {
-            val cList = custom.split("\n").map { it.trim() }.filter { it.isNotBlank() }
-            val eList = exempt.split("\n").map { it.trim() }.filter { it.isNotBlank() }
-            val msg = withContext(Dispatchers.IO) { Api.blacklistSave(cList, eList) }
-            android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_SHORT).show()
-            onSaved()
-        } catch (e: Exception) {
-            android.widget.Toast.makeText(ctx, AppI18n.sf("保存失败：%1", e.message), android.widget.Toast.LENGTH_SHORT).show()
-        }
-        onSaving(false)
-    }
 }

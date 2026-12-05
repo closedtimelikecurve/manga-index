@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Index Desktop · 控制台</title>
+<link rel="stylesheet" href="control.css">
+</head>
+<body>
+<div id="app">
+  <aside id="side">
+    <div class="brand">
+      <div class="brand-row">
+        <div class="brand-name">Index Desktop</div>
+        <button id="btn-role" class="role user" type="button" title="切换权限">用户</button>
+      </div>
+      <div class="brand-sub">本地同人志文库 · 实例控制台</div>
+    </div>
+    <div id="list" class="list"></div>
+    <div class="side-foot">
+      <div id="verdict" class="verdict">正在读取…</div>
+      <div class="foot-btns">
+        <button id="btn-settings" class="ghost" type="button" title="设置">设置</button>
+        <button id="btn-refresh" class="ghost" type="button">刷新</button>
+      </div>
+    </div>
+  </aside>
+
+  <main id="main">
+    <header class="head">
+      <div>
+        <h1 id="title">—</h1>
+        <p id="sub" class="sub"></p>
+      </div>
+      <span id="badge" class="badge">—</span>
+    </header>
+
+    <div id="shared" class="notice"></div>
+
+    <div class="actions">
+      <button id="btn-open" class="primary" type="button">打开窗口</button>
+      <button id="btn-start" type="button">启动</button>
+      <button id="btn-restart" type="button">重启</button>
+      <button id="btn-stop" class="danger" type="button">停止</button>
+      <button id="btn-probe" class="ghost hidden" type="button">占位图探针</button>
+    </div>
+
+    <div id="meta" class="meta"></div>
+
+    <section class="logs">
+      <div class="logs-head">
+        <span>子进程输出</span>
+        <code id="logpath" class="path"></code>
+      </div>
+      <pre id="log" class="log">（暂无输出）</pre>
+    </section>
+
+    <section id="dev" class="dev hidden">
+      <div class="dev-head">
+        <span class="dev-title">开发者</span>
+        <nav class="tabs">
+          <button class="tab on" data-tab="args" type="button">启动参数</button>
+          <button class="tab" data-tab="config" type="button">配置</button>
+          <button class="tab" data-tab="backup" type="button">备份</button>
+          <button class="tab" data-tab="device" type="button">设备</button>
+        </nav>
+      </div>
+      <div id="pane-args" class="pane"></div>
+      <div id="pane-config" class="pane hidden"></div>
+      <div id="pane-backup" class="pane hidden"></div>
+      <div id="pane-device" class="pane hidden"></div>
+    </section>
+
+    <div id="toast" class="toast hidden"></div>
+  </main>
+</div>
+
+<div id="gate" class="mask hidden">
+  <div class="dlg">
+    <h2 id="gate-title">开发者权限</h2>
+    <p id="gate-hint" class="hint"></p>
+    <div class="dlg-field">
+      <input id="gate-input" type="password" autocomplete="off" spellcheck="false">
+      <button id="gate-eye" class="eye" type="button" aria-pressed="false"
+              title="显示口令" aria-label="显示口令">👁</button>
+    </div>
+    <p id="gate-err" class="err"></p>
+    <div class="dlg-foot">
+      <button id="gate-cancel" class="ghost" type="button">取消</button>
+      <button id="gate-ok" class="primary" type="button">确定</button>
+    </div>
+  </div>
+</div>
+
+<div id="confirm" class="mask hidden">
+  <div class="dlg">
+    <h2 id="cf-title">确认</h2>
+    <p id="cf-text" class="hint"></p>
+    <div class="dlg-foot">
+      <button id="cf-cancel" class="ghost" type="button">取消</button>
+      <button id="cf-ok" class="danger" type="button">执行</button>
+    </div>
+  </div>
+</div>
+
+<div id="settings" class="mask hidden">
+  <div class="dlg wide">
+    <h2>设置</h2>
+    <p class="hint">这些只影响控制台自己，不改服务端配置，也不动文库里的任何东西。外观项点下去就生效，关掉窗口不保存会自动还原。</p>
+    <div id="set-body" class="set-body"></div>
+    <div class="dlg-foot">
+      <button id="set-reset" class="ghost" type="button">恢复默认</button>
+      <span class="spacer"></span>
+      <button id="set-cancel" class="ghost" type="button">取消</button>
+      <button id="set-ok" class="primary" type="button">保存</button>
+    </div>
+  </div>
+</div>
+
+<script src="control.js"></script>
+<script src="devpanel.js"></script>
+<script src="settings.js"></script>
+</body>
+</html>

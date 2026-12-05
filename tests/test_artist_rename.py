@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""画师改名/合并（3.6.5）回归测试：文件名词条替换 + 文件本体迁移 + DB 联动。
+"""画师改名/合并回归测试：文件名词条替换 + 文件本体迁移 + DB 联动。
 
 核心设计约束：作者名编码在作品文件名的词条括号里（[社团(作者)] / [作者]），
 只改数据库的话下一轮扫描就会从文件名把旧名解析回来——所以必须连文件一起改名，
@@ -136,7 +136,7 @@ def test_rename_artist_merges_when_target_exists(lib_env):
 
 
 def test_rename_artist_pure_case_change(lib_env):
-    """3.6.6 回归：纯大小写改名（someartist→SomeArtist）不得被「目标已存在」误判。
+    """回归：纯大小写改名（someartist→SomeArtist）不得被「目标已存在」误判。
 
     Windows 文件系统大小写不敏感：new_path 与旧文件只差大小写时 exists() 误报为真、
     lower() 相等判断又会整批 skip——症状是 DB 改了名、文件原地不动，下一轮扫描

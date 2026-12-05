@@ -51,11 +51,25 @@ import kotlinx.coroutines.withContext
    3.7.43 从 Screens31.kt 拆出（原 InboxScreen 232 行 / cc 29）：
    屏壳（状态+动作）/ 内容（页头+下拉刷新）/ 半成品横幅 / 列表 /
    收件项长条 / 操作区 / 确认弹窗 各自独立；协程助手提为模块级。
+   3.7.124 快照占位改挂 AppState（inboxSnap）：重进/失败不清列表
+   （阅读返回滚动不丢、归档回来不闪空态），本地状态打包成 InboxUiState。
    ================================================================ */
 
 private fun confLabel(c: String): String = when (c) {
     "high" -> AppI18n.s("高置信"); "mid" -> AppI18n.s("中置信"); "low" -> AppI18n.s("低置信")
     "-" -> AppI18n.s("不支持的类型"); else -> c
+}
+
+/** InboxScreen 的本地界面状态包（3.7.124 拆出：函数行数预算）。
+ *  initial 非空 = 上次快照占位（重进不闪加载态、列表不清空 → 滚动位置不丢）。 */
+private class InboxUiState(initial: Api.InboxSnapshot?) {
+    var items by mutableStateOf(initial?.items ?: emptyList<Api.InboxItem>())
+    var parts by mutableStateOf(initial?.parts ?: emptyList<Api.InboxPart>())
+    var loading by mutableStateOf(initial == null)
+    var busyId by mutableIntStateOf(-1)
+    var purging by mutableStateOf(false)
+    var askConfirm by mutableStateOf<Api.InboxItem?>(null)
+    var confirmCircle by mutableStateOf("")
 }
 
 @Composable
@@ -64,45 +78,46 @@ fun InboxScreen(offline: Boolean, onOpenInfo: (String) -> Unit = {},
                 onOpenReader: (String, String) -> Unit = { _, _ -> },
                 onBack: () -> Unit = {},
                 // 3.7.12 滚动位置跨返回保留
-                listState: LazyListState = LazyListState()) {
+                listState: LazyListState = LazyListState(),
+                // 3.7.124 上次快照占位 + 成功加载后回写：列表在重进/失败时不再清空
+                initial: Api.InboxSnapshot? = null,
+                onSnap: (Api.InboxSnapshot) -> Unit = {}) {
     BackHandler { onBack() }
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    var items by remember { mutableStateOf<List<Api.InboxItem>>(emptyList()) }
-    var parts by remember { mutableStateOf<List<Api.InboxPart>>(emptyList()) }
-    var loading by remember { mutableStateOf(true) }
-    var busyId by remember { mutableIntStateOf(-1) }
-    var purging by remember { mutableStateOf(false) }
-    var askConfirm by remember { mutableStateOf<Api.InboxItem?>(null) }
-    var confirmCircle by remember { mutableStateOf("") }
-
+    val st = remember(initial) { InboxUiState(initial) }
     fun reload() {
-        loading = true
-        loadInbox(scope) { a, b -> items = a; parts = b; loading = false }
+        st.loading = true
+        // 3.7.124 失败保留旧列表（此前覆写成空 → 归档后回来自动变空箱）；
+        // 成功才换数据并回写状态层，供下次重进占位。
+        loadInbox(scope) { snap ->
+            if (snap != null) { st.items = snap.items; st.parts = snap.parts; onSnap(snap) }
+            st.loading = false
+        }
     }
     fun act(id: Int, block: suspend () -> String) {
-        busyId = id
-        inboxAct(scope, ctx, block) { busyId = -1; reload() }
+        st.busyId = id
+        inboxAct(scope, ctx, block) { st.busyId = -1; reload() }
     }
     LaunchedEffect(Unit) { reload() }
 
     InboxContent(
-        offline = offline, items = items, parts = parts, loading = loading,
-        busyId = busyId, purging = purging,
+        offline = offline, items = st.items, parts = st.parts, loading = st.loading,
+        busyId = st.busyId, purging = st.purging,
         listState = listState,
         onBack = onBack, onOpenReader = onOpenReader, onOpenInfo = onOpenInfo,
         onRefresh = { reload() },
         onConfirmAll = { act(-2) { Api.inboxConfirmAll() } },
-        onPurgeParts = { purging = true; purgeInboxParts(scope, ctx) { purging = false; reload() } },
-        onAskConfirm = { askConfirm = it; confirmCircle = it.circle },
+        onPurgeParts = { st.purging = true; purgeInboxParts(scope, ctx) { st.purging = false; reload() } },
+        onAskConfirm = { st.askConfirm = it; st.confirmCircle = it.circle },
         onDelete = { act(it.id) { Api.inboxDelete(it.id) } },
-        askConfirm = askConfirm, confirmCircle = confirmCircle,
-        onCircleChange = { confirmCircle = it },
-        onConfirmDismiss = { askConfirm = null },
+        askConfirm = st.askConfirm, confirmCircle = st.confirmCircle,
+        onCircleChange = { st.confirmCircle = it },
+        onConfirmDismiss = { st.askConfirm = null },
         onConfirmItem = { item ->
-            askConfirm = null
+            st.askConfirm = null
             act(item.id) {
-                val (ok, msg) = Api.inboxConfirm(item.id, confirmCircle.trim().ifEmpty { null },
+                val (ok, msg) = Api.inboxConfirm(item.id, st.confirmCircle.trim().ifEmpty { null },
                     force = item.dupName != null)
                 msg.ifEmpty { if (ok) AppI18n.s("已入库") else AppI18n.s("已跳过") }
             }
@@ -157,7 +172,7 @@ private fun InboxContent(offline: Boolean, items: List<Api.InboxItem>, parts: Li
 @Composable
 private fun InboxHeader(pendingN: Int, loading: Boolean, offline: Boolean,
                         onBack: () -> Unit, onConfirmAll: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(16.dp, 12.dp), verticalAlignment = Alignment.CenterVertically) {
+    AppTopBarShell {
         Text("←", color = Color(0xFFF2EEFA), fontSize = 20.sp,
             modifier = Modifier.clickable { onBack() }.padding(end = 10.dp))
         Text(AppI18n.s("📮 收件箱"), color = Color(0xFFF2EEFA), fontSize = 18.sp, modifier = Modifier.weight(1f))
@@ -356,12 +371,13 @@ private fun InboxConfirmDialog(item: Api.InboxItem, circle: String,
     )
 }
 
-/** 拉取收件箱快照（3.7.43 提为模块级，原 InboxScreen 局部函数 reload 的主体）。 */
+/** 拉取收件箱快照（3.7.43 提为模块级，原 InboxScreen 局部函数 reload 的主体）。
+ *  3.7.124 失败回传 null（调用方保留旧数据），不再伪造成空快照。 */
 private fun loadInbox(scope: CoroutineScope,
-                      onLoaded: (List<Api.InboxItem>, List<Api.InboxPart>) -> Unit) {
+                      onLoaded: (Api.InboxSnapshot?) -> Unit) {
     scope.launch {
         val snap = try { withContext(Dispatchers.IO) { Api.inboxList() } } catch (_: Exception) { null }
-        onLoaded(snap?.items ?: emptyList(), snap?.parts ?: emptyList())
+        onLoaded(snap)
     }
 }
 

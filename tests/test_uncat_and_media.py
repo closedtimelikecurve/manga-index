@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """收件箱（_app/_inbox）与「未分类已取消」的回归测试。
 
-3.6.3 起「未分类」正式取消：
+「未分类」正式取消：
   * 收件箱是**功能性目录**（程序目录内的 _app/_inbox），不是社团 —— /api/circle/收件箱 必须 404，
     它也不能在文库根留下任何中文目录。
   * 文库里无法归属的作品（遗留「未分类」目录里的、根目录无词条散包）**不进文库**，
@@ -11,6 +11,7 @@
 """
 import os
 import sys
+import zipfile
 from urllib.parse import quote
 
 import pytest
@@ -29,11 +30,13 @@ def env(tmp_path, monkeypatch):
     """一个社团（3 页：jpg + gif + webm），收件箱目录按用例决定是否创建。"""
     root = tmp_path / "lib"
     root.mkdir()
-    pages = root / "社团G" / "作品G"
-    pages.mkdir(parents=True)
-    (pages / "01.jpg").write_bytes(b"\xff\xd8 fake")
-    (pages / "02.gif").write_bytes(b"GIF89a fake")
-    (pages / "03.webm").write_bytes(b"\x1a\x45\xdf\xa3 fake")
+    group = root / "社团G"
+    group.mkdir(parents=True)
+    # 3.7.124：作品只能是压缩包（文件夹作品已下线），页面装进包里
+    with zipfile.ZipFile(str(group / "作品G.zip"), "w") as z:
+        z.writestr("01.jpg", b"fake-jpg")
+        z.writestr("02.gif", b"GIF89a fake")
+        z.writestr("03.webm", b"fake-webm")
 
     monkeypatch.setattr(app, "INDEX_FILE", str(tmp_path / "library_index.json"))
     monkeypatch.setitem(app.CFG, "root", str(root))

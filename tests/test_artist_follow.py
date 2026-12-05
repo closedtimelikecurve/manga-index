@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""M4 人物志与关注回归测试：画师档案页 / 关注与新增作品计数 / 阅读状态汇总。"""
+"""M4 人物志与喜爱回归测试：画师档案页 / 画师级喜爱与新增作品计数 / 阅读状态汇总。"""
 import os
 import sys
 import time
@@ -70,26 +70,26 @@ def test_follow_flow_and_new_count(lib_env):
     _make_zip(lib_env / "社团甲" / "[社团甲 (hiten)] W1.zip")
     app.get_library(force=True)
     client = app.app.test_client()
-    assert client.post("/api/follow", json={"author": "hiten"}).get_json()["ok"]
-    assert client.post("/api/follow", json={"author": "hiten"}).get_json()["ok"]   # 幂等
-    f = client.get("/api/follows").get_json()["follows"]
-    assert len(f) == 1 and f[0]["author"] == "hiten" and f[0]["works"] == 1
+    assert client.post("/api/favorite", json={"kind": "artist", "key": "hiten"}).get_json()["ok"]
+    assert client.post("/api/favorite", json={"kind": "artist", "key": "hiten"}).get_json()["ok"]   # 幂等
+    f = client.get("/api/favorites/list?kind=artist").get_json()["items"]
+    assert len(f) == 1 and f[0]["key"] == "hiten" and f[0]["count"] == 1
     # 关注后浏览档案页 → 盖 last_seen；随后新增作品 → new=1
     # （added_at 与基线都按秒截断，必须跨过秒边界比较才有意义）
     client.get("/api/artist/hiten")
     time.sleep(1.1)
     _make_zip(lib_env / "社团甲" / "[社团甲 (hiten)] W2.zip", tag=b"2")
     app.get_library(force=True)
-    f2 = client.get("/api/follows").get_json()["follows"][0]
-    assert f2["works"] == 2 and f2["new"] == 1, f2
+    f2 = client.get("/api/favorites/list?kind=artist").get_json()["items"][0]
+    assert f2["count"] == 2 and f2["new"] == 1, f2
     # 再浏览档案页 → 新作品计数清零
     client.get("/api/artist/hiten")
-    f3 = client.get("/api/follows").get_json()["follows"][0]
+    f3 = client.get("/api/favorites/list?kind=artist").get_json()["items"][0]
     assert f3["new"] == 0
     # 取消关注
-    assert client.post("/api/follow/unfollow", json={"author": "hiten"}).get_json()["ok"]
-    assert client.post("/api/follow/unfollow", json={"author": "hiten"}).status_code == 404
-    assert client.get("/api/follows").get_json()["follows"] == []
+    assert client.post("/api/favorite", json={"kind": "artist", "key": "hiten", "on": False}).get_json()["ok"]
+    assert client.post("/api/favorite", json={"kind": "artist", "key": "hiten", "on": False}).status_code == 404
+    assert client.get("/api/favorites/list?kind=artist").get_json()["items"] == []
 
 
 def test_reading_summary_states_and_new_keys(lib_env):
@@ -135,7 +135,7 @@ def test_artists_all_aggregate(lib_env):
     assert j["artists"][0]["name"] == "hiten"
 
 def test_artist_and_resume_expose_original_tags(lib_env):
-    """3.7.51：原作标签不能只在原作分区页有——画师页 / 续读页的作品也要带 originals。
+    """原作标签不能只在原作分区页有——画师页 / 续读页的作品也要带 originals。
 
     服务端此前只有 public_work 的 tags 带原作信息；画师接口与续读接口都没下发，
     前端那几个卡片想显示也拿不到数据。

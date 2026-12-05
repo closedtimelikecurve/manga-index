@@ -181,6 +181,15 @@ h2 small{color:var(--muted);font-weight:400;font-size:12px}
   left:auto; right:8px; top:32px; bottom:auto;
   background:var(--accent); color:#1a0d14; font-weight:600;
 }
+/* 页脚水印标记（封面左下角，3.9.5）
+   不是告警、也不做红点：它只是"这部片子内页带站点水印"的信息，用来决定要不要换源。
+   与 .rd-badge 同为左下角，两者同时存在时错开一层，避免叠在一起。 */
+.wm-badge{
+  position:absolute; left:8px; bottom:8px; background:rgba(0,0,0,.66);
+  color:#e8c886; font-size:10.5px; padding:2px 8px; border-radius:999px;
+  pointer-events:none; letter-spacing:.2px;
+}
+.rd-badge ~ .wm-badge, .wm-badge ~ .rd-badge{bottom:32px}
 /* 画师档案页：入库时间线日期 */
 .timeline-date{
   padding:2px 12px 10px; font-size:11px; color:var(--muted);
@@ -207,6 +216,11 @@ h2 small{color:var(--muted);font-weight:400;font-size:12px}
   color:var(--text); font-size:12.5px; padding:6px 14px; border-radius:999px;
 }
 .feed-chip:hover{background:color-mix(in srgb, var(--accent) 30%, transparent)}
+.fav-heart{
+  position:absolute; right:6px; bottom:6px; background:rgba(0,0,0,.72); color:var(--muted);
+  border-radius:999px; padding:2px 5px; font-size:11px; cursor:pointer; z-index:2;
+}
+.fav-heart.on{color:var(--accent)}
 .artist-heart{
   position:absolute; right:8px; bottom:8px; background:rgba(0,0,0,.72); color:var(--muted);
   border-radius:999px; padding:3px 8px; font-size:13px; cursor:pointer; z-index:2;
@@ -644,8 +658,13 @@ html { -webkit-touch-callout: none; }
   background:var(--panel2);flex:none;display:flex;align-items:center;
   justify-content:center;font-size:24px}
 .probe-meta{flex:1;min-width:0}
-.probe-title{font-size:12.5px;line-height:1.45;display:-webkit-box;
-  -webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
+/* 3.6.209（用户 2026-11-01）：作品名**必须完整显示**，不许截断出省略号。
+   从前是 `-webkit-line-clamp:4` + `overflow:hidden`——标题长一点就变成「…」，
+   而下载器里选的是"哪一部"，名字后半截往往正是汉化组/版本/[DL版] 这些决定性的信息，
+   截掉等于让人盲选。改成自然换行：`overflow-wrap:anywhere` 让没有空格的日文长串也能折，
+   `min-width:0` 由父级 `.probe-meta` 提供，flex 项才能正常收缩换行而不是撑破卡片。 */
+.probe-title{font-size:12.5px;line-height:1.45;white-space:normal;
+  overflow-wrap:anywhere;word-break:break-word}
 .probe-sub{color:var(--muted);font-size:11px;margin-top:4px}
 .probe-bar{grid-column:1/-1;display:flex;gap:10px;align-items:center;position:sticky;
   bottom:0;z-index:5;background:rgba(18,20,24,.94);border:1px solid var(--line);
@@ -865,6 +884,17 @@ header{gap:10px}
   align-items:center;gap:6px}
 .alias-chip b{cursor:pointer;color:var(--muted);font-weight:400}
 .alias-chip b:hover{color:#ff6b8b}
+/* 词条名单编辑器（3.9.30）：三份名单都用胶囊块，和别名页同一手感。
+   一条一个块——点文字就地改、点 ✕ 删、底下输入框回车加。 */
+.term-chips{display:flex;gap:6px;flex-wrap:wrap;max-height:130px;overflow:auto;
+  padding:7px;border:1px solid var(--line);border-radius:8px;background:var(--panel2);
+  margin:4px 0 0}
+.term-chip i{font-style:normal;cursor:text}
+.term-chip i:hover{color:var(--text)}
+.term-add{display:flex;gap:6px;margin:6px 0 14px}
+.term-add input{flex:1;min-width:0}
+.term-add button{padding:4px 12px}
+.term-edit{font-size:12px;width:180px;padding:2px 6px}
 /* 「＋ 添加别名 / ＋ 新建正名」胶囊（与 APP 同款：正名下方就地加） */
 .alias-plus{font-size:12px;color:var(--accent);background:color-mix(in srgb, var(--accent) 12%, transparent);
   border:1px dashed color-mix(in srgb, var(--accent) 60%, transparent);
@@ -961,16 +991,130 @@ body.bg-black::before{display:none}
 .pair-link-warn{color:#ffc86b}
 .pair-fp{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;color:var(--muted)}
 
-/* ================= 3.6.151：远程服务开关（二维码页内） ================= */
-.pair-remote{margin:10px 0 2px;padding:10px 12px;border-radius:10px;text-align:left;
-  background:var(--panel2);display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-.pair-remote-state{font-size:12px;flex:1;white-space:nowrap}
-.pair-remote-state.on{color:#7fe3b0}
-.pair-remote-state.off{color:var(--muted)}
-.pair-remote-btn{font-size:12px;padding:5px 12px;border-radius:999px;cursor:pointer;
-  border:1px solid var(--accent);color:var(--accent);background:transparent}
-.pair-remote-btn:hover{background:color-mix(in srgb,var(--accent) 14%,transparent)}
-.pair-remote-btn.stop{border-color:#ff6b8b;color:#ff6b8b}
-.pair-remote-btn.stop:hover{background:color-mix(in srgb,#ff6b8b 14%,transparent)}
-.pair-remote-btn:disabled{opacity:.5;cursor:default}
-.pair-remote-note{font-size:11px;color:var(--muted);line-height:1.5;width:100%}
+/* ---------- 外部库（3.7.79）---------- */
+.extlib-group{border:1px solid var(--line,#2a2f3a);border-radius:10px;margin-bottom:8px;overflow:hidden;max-width:980px}
+.extlib-ghead{display:flex;align-items:center;gap:8px;padding:10px 12px;cursor:pointer;background:rgba(255,255,255,.02)}
+.extlib-ghead:hover{background:rgba(255,255,255,.05)}
+.extlib-ghead b{font-size:14px}
+.extlib-caret{width:14px;color:#8a8f98;flex:none}
+.extlib-import-all{margin-left:auto;font-size:12px;padding:3px 10px;flex:none}
+.extlib-works{padding:4px 0 8px}
+.extlib-work{display:flex;align-items:center;gap:10px;padding:5px 12px 5px 34px;font-size:13px;cursor:context-menu}
+.extlib-work:hover{background:rgba(255,255,255,.05)}
+.extlib-work.is-exists{opacity:.45}
+.extlib-wname{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* ---------- 外部库（3.7.0：封面墙 + 直接阅读） ----------
+   卡片完全复用主库的 .circle-card / .card（同一套封面色块与悬停），只补三样：
+   页头的筛选条、"已在主库"角标、以及已入库卡片的轻微淡出。 */
+/* 3.9.42：页头动作收右上角。
+   `#viewHead` 是 flex + wrap，`.view-acts` 用 `margin-left:auto` 把按钮组推到最右，
+   窄屏换行时它跟着那一行的末尾走（不会掉到左边缘）。
+   筛选框那条 `.extlib-bar` 强制独占一行（`flex-basis:100%`），否则它会挤在按钮旁边。 */
+#viewHead .view-acts{display:flex; align-items:center; gap:8px; margin-left:auto}
+#viewHead .view-acts button{white-space:nowrap}
+.extlib-bar{
+  display:flex; align-items:center; gap:8px; flex-wrap:wrap;
+  flex-basis:100%;
+  padding:6px 0 12px;
+}
+.extlib-bar input[type=search]{
+  width:260px; max-width:60vw; padding:6px 10px; font-size:12.5px;
+  border-radius:9px; border:1px solid var(--line); background:var(--panel2); color:var(--text);
+}
+.extlib-bar input[type=search]:focus{outline:none; border-color:var(--accent2)}
+.extlib-bar .sub{font-size:11.5px; color:var(--muted)}
+.extlib-flag{
+  position:absolute; left:8px; top:8px; pointer-events:none;
+  background:rgba(67,198,168,.92); color:#0c2019; font-weight:600;
+  font-size:10.5px; padding:2px 8px; border-radius:999px;
+}
+/* 已在主库的作品淡一点：一屏里能一眼挑出"还没导入"的那几部 */
+.card.is-exists .cover-wrap{opacity:.66}
+.card.is-exists:hover .cover-wrap{opacity:1}
+
+/* ---------- 搜索下载器的「换源替换」横幅（3.9.1）----------
+   外部库点「重新获取」带目标进来后，页面头部先讲清楚"换哪一部、当前包什么规格"，
+   免得用户在别的作品上勾了源还不知道要替换谁。
+   flex-basis:100% = 独占一行（与 .probe-monitor 同规矩），否则它会被塞到标题右侧、
+   把标题挤到下一行（3.9.3 实测）。 */
+.probe-replace{
+  flex-basis:100%; width:100%;
+  display:flex; flex-direction:column; gap:4px; text-align:left;
+  background:var(--panel); border:1px solid var(--accent); border-radius:12px;
+  padding:10px 14px; margin-top:8px;
+}
+.probe-replace .pr-head{font-size:13px; font-weight:600; color:var(--text)}
+.probe-replace .pr-meta{font-size:11px; color:var(--muted)}
+.probe-replace .pr-state{font-size:12px; color:var(--accent2); line-height:1.6}
+.probe-replace .pr-state.ok{color:var(--ok, #6cc47a)}
+/* 换源完成后的出路（3.9.13）：不再自动跳走，留一个按钮让用户自己回列表 */
+.probe-replace .pr-actions{margin-top:8px; display:flex; gap:8px}
+/* 任务看板融进横幅：不再套一层自己的边框；卡片单列占满（只有一部作品） */
+#probeRefetchJob{border:none; background:none; padding:0; margin-top:8px}
+#probeRefetchJob .cj-grid{grid-template-columns:1fr}
+
+/* ---------- 重新获取的进度浮层（3.9.0，3.9.1 起由横幅接管；保留给旧调用点）---------- */
+.exref-layer{
+  position:fixed; right:18px; top:64px; z-index:60; display:none; align-items:center; gap:8px;
+  background:var(--panel2); border:1px solid var(--line); border-radius:999px;
+  padding:7px 14px 7px 10px; font-size:12px; color:var(--text);
+  box-shadow:0 6px 20px rgba(0,0,0,.35); max-width:min(420px,72vw);
+}
+.exref-layer.on{display:flex}
+.exref-txt{overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.exref-spin{
+  width:12px; height:12px; flex:0 0 auto; border-radius:50%;
+  border:2px solid var(--accent2); border-top-color:transparent;
+  animation:exrefspin .8s linear infinite;
+}
+@keyframes exrefspin{to{transform:rotate(360deg)}}
+
+/* ---------- 平铺选页（3.9.31）：作品卡片「删除页面…」 ---------- */
+.pp-root{
+  position:fixed; inset:0; z-index:80; display:flex; flex-direction:column;
+  background:color-mix(in srgb, var(--bg) 96%, transparent); backdrop-filter:blur(6px);
+}
+.pp-root.hidden{display:none}
+.pp-head{display:flex; align-items:center; gap:10px; padding:14px 16px 4px}
+.pp-x{background:none; border:none; color:var(--muted); font-size:18px; cursor:pointer; padding:2px 6px}
+.pp-x:hover{color:var(--text)}
+.pp-title{flex:1; min-width:0; font-size:15px; color:var(--text);
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.pp-count{font-size:12.5px; color:var(--accent); white-space:nowrap}
+.pp-hint{padding:0 16px 8px; font-size:12px; color:var(--muted)}
+/* 每行 7 格（用户要求：网页比手机宽，能放更多）；窄屏按比例降到 5 / 4 列 */
+.pp-grid{flex:1; min-height:0; overflow-y:auto; display:grid; gap:6px;
+  grid-template-columns:repeat(7,1fr); padding:0 16px 96px; align-content:start}
+@media (max-width:1100px){.pp-grid{grid-template-columns:repeat(5,1fr)}}
+@media (max-width:760px){.pp-grid{grid-template-columns:repeat(4,1fr)}}
+.pp-cell{position:relative; aspect-ratio:3/4; border-radius:8px; overflow:hidden;
+  background:var(--panel2); cursor:zoom-in}
+.pp-cell img{width:100%; height:100%; object-fit:cover; display:block}
+.pp-no{position:absolute; left:4px; bottom:4px; font-size:10px; line-height:1.5; color:#fff;
+  background:rgba(0,0,0,.55); border-radius:6px; padding:0 5px}
+.pp-dot{position:absolute; top:5px; right:5px; width:20px; height:20px; border-radius:50%;
+  border:2px solid rgba(255,255,255,.85); background:rgba(0,0,0,.3); cursor:pointer;
+  transition:background .12s ease, border-color .12s ease}
+.pp-dot.on{background:var(--accent); border-color:#fff}
+.pp-dot.on::after{content:''; position:absolute; left:5px; top:3px; width:7px; height:11px;
+  border-right:2px solid #fff; border-bottom:2px solid #fff; transform:rotate(45deg)}
+.pp-vid{display:flex; align-items:center; justify-content:center; cursor:default}
+.pp-vidicon{font-size:22px; color:var(--muted)}
+.pp-bar{position:fixed; left:0; right:0; bottom:0; display:flex; gap:10px; justify-content:center;
+  padding:14px 16px calc(14px + env(safe-area-inset-bottom));
+  background:linear-gradient(transparent, var(--bg) 45%)}
+.pp-bar button{background:var(--panel2); color:var(--text); border:1px solid var(--line);
+  border-radius:10px; padding:9px 18px; font-size:13px; cursor:pointer}
+.pp-bar button:hover{border-color:var(--accent2)}
+.pp-bar button.danger{border-color:color-mix(in srgb, #ff4d6d 55%, var(--line)); color:#ff8fa3}
+.pp-bar button.danger:disabled{opacity:.45; cursor:not-allowed}
+.pp-view{position:absolute; inset:0; z-index:2; display:flex; flex-direction:column;
+  background:rgba(0,0,0,.94)}
+.pp-view.hidden{display:none}
+.pp-view img{flex:1; min-height:0; width:100%; object-fit:contain}
+.pp-view-bar{display:flex; align-items:center; justify-content:center; gap:20px;
+  padding:10px 0 calc(12px + env(safe-area-inset-bottom))}
+.pp-view-bar button{background:rgba(255,255,255,.08); color:#fff; border:none; border-radius:8px;
+  padding:6px 14px; font-size:16px; cursor:pointer}
+.pp-view-no{font-size:12.5px; color:var(--muted)}

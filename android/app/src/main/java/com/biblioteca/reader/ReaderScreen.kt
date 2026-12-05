@@ -330,6 +330,7 @@ private fun ReaderProgressSync(source: ReaderSource, ui: ReaderUiState) {
     DisposableEffect(source) {
         onDispose {
             reportProgressOnExit(source, ui.page, ui.total, ui.pageAt)
+            source.releaseHandle()   // 3.9.12：撒手面板的压缩包句柄，别挡换源替换改名
             source.cleanup()   // 本地来源：清掉 cacheDir/offline_video/<key>/
         }
     }

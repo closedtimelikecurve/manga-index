@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""services/pair_devices.py —— 配对后的长期设备令牌（3.6.144）。
+"""services/pair_devices.py —— 配对后的长期设备令牌。
 
 扫码换来的不是主令牌，而是一台设备专属的令牌（`dev-` + 32 位十六进制）。
 理由：一次性票据只能用一次，APP 之后每次连接都需要一个**长期**凭据；
@@ -44,7 +44,7 @@ def _path(state_dir):
 
 
 def _load(state_dir):
-    """读设备表。**坏文件不许静默变成空表**（3.6.168）。
+    """读设备表。**坏文件不许静默变成空表**。
 
     旧版这里是 `except (OSError, ValueError): return {}`——一旦文件被写坏，函数安静地
     返回空表，于是"手机令牌明明还在、服务端却一台设备都不认"：所有设备恒定 401，
@@ -97,7 +97,7 @@ def _salvage(path):
 def _save(state_dir, data):
     """原子写：先写**本进程独占**的临时文件，再 `os.replace` 换上去。
 
-    3.6.168：临时文件名带上 pid。从前固定叫 `pair_devices.json.tmp`，而 8765/8766
+    临时文件名带上 pid。从前固定叫 `pair_devices.json.tmp`，而 8765/8766
     是**两个进程**、`touch()` 每个设备每 5 分钟写一次盘：两边同时写同一个 tmp 时，
     先 close 的那个会把另一个**还没写完**的半截内容 rename 成正式文件——
     设备表当场损坏，所有远程设备一起 401（与 `_load` 那条一起构成这次故障的两面）。
@@ -144,7 +144,7 @@ def _hash_machine(machine):
 def issue(state_dir, name="", now=None, machine="", known_token=""):
     """签发或**复用**一台设备的令牌。明文只在返回值里出现（新建/轮换时）。
 
-    3.6.162 起按**机器码**识别设备，避免同一台手机反复扫码就在列表里堆出一堆记录：
+    按**机器码**识别设备，避免同一台手机反复扫码就在列表里堆出一堆记录：
 
     * 机器码已登记 + 带来的旧 token 对得上 → **原样返回**（不加设备、也不换 token）；
     * 机器码已登记但没有/对不上旧 token（APP 重装、清了数据）→ 复用同一个 deviceId，
@@ -152,7 +152,7 @@ def issue(state_dir, name="", now=None, machine="", known_token=""):
     * 机器码未登记（或调用方没给）→ 新建，行为与旧版一致。
 
     为什么不为了"永久复用"而存明文 token：那等于把长期凭据明文放进 state，
-    文件一旦泄露所有设备一起失守。只存哈希是 3.6.144 定下的底线。
+    文件一旦泄露所有设备一起失守。只存哈希是 定下的底线。
     """
     now = time.time() if now is None else now
     data = _load(state_dir)
@@ -183,7 +183,7 @@ def issue(state_dir, name="", now=None, machine="", known_token=""):
 def _claim_loose(name, data, mh):
     """把一条「没有机器码的同名旧记录」认领为这台设备，返回它的 deviceId。
 
-    3.6.162 之前签发的记录没有 `m` 字段。升级后第一次扫码若直接新建，用户会看到
+    签发的记录没有 `m` 字段。升级后第一次扫码若直接新建，用户会看到
     "同一台手机凭空多出一台"——所以名称完全一致、且**只有一条**时，把机器码补给旧记录。
 
     同名多条说明无法确定是哪台（可能是两台同型号手机），宁可新建也不猜——

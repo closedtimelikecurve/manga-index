@@ -28,20 +28,33 @@
 
 用法：
   pip install -r requirements.txt
-  python app.py                （或双击 Index.exe 用启动面板）
+  python app.py                （或双击 Index Desktop.exe，用它的控制台起停服务）
   python app.py --root "D:\同人志" --port 9000
-  python app.py --no-browser  （测试/脚本用：起服务但不弹浏览器）
+  python app.py --safe-images  （测试模式：封面换成占位图，截图不暴露内容）
 
-启动开浏览器行为（3.6.21，用户定调"测试进程别弹、正式进程要弹"）：
-  * 默认：启动 1 秒后用系统默认浏览器打开面板（正式进程就该看得见）。
-  * --no-browser：本次启动不弹（测试进程/静默部署用）。
-  * INDEX_NO_BROWSER=1：环境变量同效（我的后台测试任务用这个，忘了带参数也不弹）。
-  * config.json 的 "no_browser": true 同样抑制，但该字段会影响所有启动方式——
-    只建议给"整机都不要弹"的场景，日常别设。
-  * --open-browser：3.6.18 引入的显式开关，现已是默认行为，保留仅为兼容旧脚本/旧卡片。
-  * 3.6.18~3.6.20 的"默认不弹 + 唤 WorkBuddy 前台"已撤销：workbuddy:// 深链无法把
-    内置浏览器导到面板地址，结果就是正式进程哪里都弹不出来（用户报障）。
+3.9.50 起不再自动打开系统浏览器：页面由 Index Desktop.exe 的窗口承载。
+`--no-browser` / `--open-browser` 两个参数仍被接受，但都是空操作——旧脚本和
+`scripts/test_panel.py` 还在传，删掉会让它们 argparse 报错退出。
 """
+import sys
+
+# ---------------------------------------------------------------
+# 模块名归一（Stage A「解环」）
+#
+# `python app.py` 启动时本模块的 `__name__` 是 `"__main__"`，于是任何模块里写
+# `import app` 都会**把本文件再执行一遍**：第二个 Flask 实例、第二份 `state`、
+# 第二次线程启动。此前靠 `panel/host.py` 的 `h()` 去 `sys.modules` 按名抓取来规避，
+# 代价是整个 services/ + routes/ 的依赖图对静态分析不可见（881 处 `h().xxx`）。
+#
+# 在最早期把自身登记成 `"app"`，此后 `import app` 命中 `sys.modules` 缓存、不再执行：
+#   * `python app.py`（含启动器 / `os.execv` 自重启）→ 建别名，`import app` 返回本模块；
+#   * `import app`（pytest、`python -c "import app"` 自检）→ `__name__` 已是 `"app"`，无需动作。
+#
+# 这是 Stage A 的地基：`h()` 由"猜模块名"改为显式 `import app`。
+# ---------------------------------------------------------------
+if __name__ == "__main__":
+    sys.modules.setdefault("app", sys.modules["__main__"])
+
 import argparse
 import hashlib
 import io
@@ -54,11 +67,9 @@ import unicodedata
 import secrets
 import shutil
 import subprocess
-import sys
 import tempfile
 import threading
 import time
-import webbrowser
 import zipfile
 from collections import OrderedDict
 from logging.handlers import RotatingFileHandler
@@ -80,7 +91,7 @@ sys.dont_write_bytecode = True
 #      （新增字段不算）。
 # VERSION 文件与本常量同源（面板版本），启动器标题读它。
 # ---------------------------------------------------------------
-PANEL_VERSION = "3.6.176"
+PANEL_VERSION = "3.9.50"
 APP_VERSION = PANEL_VERSION      # 历史名兼容（曾用于"全系统一个号"，现仅代表面板版本）
 SERVER_API_LEVEL = 1
 MIN_APP_API = 1
@@ -90,7 +101,7 @@ IGNORE_DIRS = {"static", "templates", "__pycache__", ".git", ".idea", "node_modu
                ".thumb_cache", "1区", "_inbox",   # _inbox：历史遗留位置（文库根/_inbox）；
                "_logs", "_state", "_cache"}       # 3.7 Stage3：运行时产物目录（正常在 _app 内，
                # 此处登记仅为「ROOT 被直接指向 _app」时也不当作作品扫描）
-               # 3.6.3 起收件箱已迁到 _app/_inbox —— 留这条是为了让旧升级上来的残留目录不参与扫描
+               # 收件箱已迁到 _app/_inbox —— 留这条是为了让旧升级上来的残留目录不参与扫描
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 IGNORE_DIRS.add(os.path.basename(APP_DIR))
@@ -119,7 +130,7 @@ from djc_parse import (parse_filename, load_originals, normalize_filename, analy
                          strip_wrappers, repair_name)  # noqa: E402
 
 # 模块日志器（统一入口）：3.3.0 就搭好了日志设施，但此后 6233 行里只有 5 处日志调用、
-# 43 处 except 把异常静默吞掉——设施成了摆设，故障无从排查。3.6.24 起，凡是"本该
+# 43 处 except 把异常静默吞掉——设施成了摆设，故障无从排查。，凡是"本该
 # 可见的失败"一律经此记录（资源清理类失败仍保持静默，避免制造噪音）。
 log = logging.getLogger(__name__)
 
@@ -129,7 +140,7 @@ from panel.deps import PIL_OK, PILImage, RAR_AVAILABLE, rarfile            # noq
 # ---- 路径 / 媒体名工具与常量（抽至 panel/paths.py）----
 from panel.paths import (                                                  # noqa: E402
     IMAGE_EXTS, VIDEO_EXTS, ANIM_EXTS, PAGE_EXTS, ARCHIVE_EXTS, MAX_DEPTH,
-    natural_key, media_kind, is_image_name, scan_images_and_archives, _entry_size,
+    natural_key, sort_name, media_kind, is_image_name,
     list_zip_images, list_rar_images, work_mtime, _archive_page_entries, _cached_size,
     page_media_name, mime_for, _is_root_loose)
 
@@ -164,13 +175,13 @@ from panel.audio import (                                                    # n
 # ---- 页面组织工具（抽至 panel/pages.py）----
 from panel.pages import _RE_VERSION_EXT, _page_versions                      # noqa: E402
 
-# ---- 进程内唯一可变状态（3.6.49 Stage5；原 `_INDEX` / `_INDEX_LOADED` / `_INDEX_KEYS`）----
+# ---- 进程内唯一可变状态（Stage5；原 `_INDEX` / `_INDEX_LOADED` / `_INDEX_KEYS`）----
 from panel.state import LibraryState, NORM_LOGIC_VERSION, ARRIVAL_VERSION       # noqa: E402
 
 # 进程内唯一可变状态实例（唯一持有者；任何模块都不得再赋值 state 本身）
 state = LibraryState()
 
-# ---- 「增补信息 → 规范文件名」纯函数（抽至 panel/naming.py，3.6.45 Stage4）----
+# ---- 「增补信息 → 规范文件名」纯函数（抽至 panel/naming.py，Stage4）----
 from panel import naming as _naming                                         # noqa: E402
 
 
@@ -180,7 +191,7 @@ from panel import naming as _naming                                         # no
 def _fold_alias_chain(name, aliases):
     """沿别名表折叠到终点（visited 防环）。
 
-    3.6.39：**别名链必须折叠到终点，不能只叠一层**。用户场景：
+    **别名链必须折叠到终点，不能只叠一层**。用户场景：
     ブルーアーカイブ → Blue Archive 已登记；随后把 Blue Archive 分区改名为「蔚蓝档案」，
     再登记 Blue Archive → 蔚蓝档案。此时 A→B→C 成链，若解析映射只写 A→B，
     重新导入含 ブルーアーカイブ 的作品会产回旧名 B 的标签——作品进不了改名后的
@@ -196,11 +207,11 @@ def _fold_alias_chain(name, aliases):
 
 
 def _reload_originals():
-    """重载原作词条库（3.6.19）：config 名单 + DB 原作别名（变体 → 规范名）。
+    """重载原作词条库：config 名单 + DB 原作别名（变体 → 规范名）。
     别名后叠加、优先于词条名单——用户显式登记的归并意图最强。
-    3.6.39：别名的正名侧沿链折叠到终点（A→B、B→C 时 A 映射到 C，不是 B）。
+    别名的正名侧沿链折叠到终点（A→B、B→C 时 A 映射到 C，不是 B）。
     返回 (originals, 映射)，并同步 djc_parse 模块映射。
-    3.6.49 Stage5-2：落点从模块级全局改为 `state.originals` / `state.norm_to_canon`
+    Stage5-2：落点从模块级全局改为 `state.originals` / `state.norm_to_canon`
     （唯一状态持有者，见 panel/state.py）。"""
     originals, mapping = load_originals(common.CONFIG_FILE)
     try:
@@ -220,7 +231,7 @@ _reload_originals()
 # 仅导入模式（--import-only）：只开放 首页+静态资源 / 配置 / 导入 / 爬虫 四个入口，
 # 其余浏览/阅读 API 一律返回 403，前端只渲染「导入文件」与「爬虫管理」两个界面。
 IMPORT_ONLY = False
-# 3.6.118 测试模式（--safe-images）：封面/页面/探针封面一律回占位图（截图审查防护）
+# 测试模式（--safe-images）：封面/页面/探针封面一律回占位图（截图审查防护）
 SAFE_IMAGES = False
 
 
@@ -229,19 +240,22 @@ SAFE_IMAGES = False
 # ---------------------------------------------------------------
 
 
-# 3.6.151：删 touched（最近更新）档、加 size（占用空间，查重用）。
+# 删 touched（最近更新）档、加 size（占用空间，查重用）。
 # 本表必须与 services/group_order.sort_groups 的分支一一对应——不在表里的 sort 参数
 # 会被路由**静默**当成 updated（前端点了「文件大小」，拿到的却是入库时间排序）。
-GROUP_SORTS = ("updated", "created", "count")   # 3.6.166：size 档已删（大小只在分区内按作品排）
+GROUP_SORTS = ("updated", "created", "count")   # size 档已删（大小只在分区内按作品排）
 
 
 # ---------------------------------------------------------------
 # 文库缓存
 # ---------------------------------------------------------------
-# 3.6.51 Stage5-3：库数据缓存迁入 state.lib（原 `LIB`），扫描进度迁入 state.scan_state（原 `SCAN_STATE`），
+# Stage5-3：库数据缓存迁入 state.lib（原 `LIB`），扫描进度迁入 state.scan_state（原 `SCAN_STATE`），
 # 后台重扫 single-flight 迁入 state.rescan（原 `_RESCAN`）。模块级不再保留同名全局，避免两份状态。
 LIB_LOCK = threading.Lock()
 SCAN_LOCK = threading.RLock()    # 3.3.0 RLock：变更型端点整个请求期持锁，内部嵌套 get_library 需可重入
+# 扫描后的后台归位（把已降级为画师的社团目录并入真社团）single-flight 标记。
+# 归位本身也在 SCAN_LOCK 内跑 —— 与扫描、与一切变更型端点串行，不额外开写窗口。
+RECONCILE_LOCK = threading.Lock()
 # 扫描时发现的「无归属」作品（根目录无任何词条的散包、遗留「未分类」目录里的作品）——
 # 它们不该进文库，由 _inbox_sync 搬到 _app/_inbox 变成待确认项。
 # 扫描本身不做移动（避免 IO 副作用进热路径），只登记，同步时统一处理。
@@ -258,7 +272,10 @@ SCAN_LOCK = threading.RLock()    # 3.3.0 RLock：变更型端点整个请求期�
 # list），命中时转换回内部形态（tuple），保证与实时扫描结果逐字段一致。
 # ---------------------------------------------------------------
 INDEX_FILE = os.path.join(STATE_DIR, "library_index.json")   # 3.7 Stage3：运行时状态归入 _app/_state/
-# 3.6.49 Stage5：扫描缓存收进状态对象（唯一持有者，见 panel/state.py）。
+# 快速启动快照：整轮扫描结果（社团分组 + 派生状态）跨进程重启复用，见 services/boot_cache.py。
+# 与 INDEX_FILE 分开：索引是作品级页枚举缓存，快照是最终 LIB，两者失效判据不同。
+SNAPSHOT_FILE = os.path.join(STATE_DIR, "library_snapshot.json")
+# Stage5：扫描缓存收进状态对象（唯一持有者，见 panel/state.py）。
 # 旧全局 → 新字段：`_INDEX` → state.index、`_INDEX_LOADED` → state.index_loaded、
 # `_INDEX_KEYS` → state.index_keys（测试打桩点同步迁到对象属性）。
 # 不要在本文件或其他模块再赋值 state 本身（那会分叉成两份状态）。
@@ -271,7 +288,7 @@ INDEX_LOCK = threading.Lock()
 # 作品删除则覆盖失效、回退到派生封面。与扫描缓存解耦，单独落盘，避免原点库变动丢失。
 # ---------------------------------------------------------------
 REGION_COVERS_FILE = os.path.join(STATE_DIR, "region_covers.json")
-# ---- 区域封面（3.6.55 Stage7 抽至 services/covers.py；此处再导出保持 app.* 命名面）----
+# ---- 区域封面（Stage7 抽至 services/covers.py；此处再导出保持 app.* 命名面）----
 from services.covers import (                                             # noqa: E402
     _valid_cov, _region_covers_load, _region_covers_save, _region_cover_get,
     _region_cover_set, _region_cover_migrate, _resolve_region_cover,
@@ -281,7 +298,7 @@ from services.covers import (                                             # noqa
 REGION_COVERS_LOCK = threading.Lock()
 
 
-# 区域封面覆盖的分桶（3.6.19 新增 original：原作分区也可"设为封面"）
+# 区域封面覆盖的分桶（新增 original：原作分区也可"设为封面"）
 _COVER_BUCKETS = {"circle": "circles", "artist": "artists", "original": "originals"}
 
 
@@ -289,7 +306,7 @@ INBOX_GROUP = "收件箱"      # **伪**社团名：收件项在阅读器/增补
                            # 它不是文库里的社团（磁盘上没有这个目录），文件实体在 _app/_inbox 里。
 
 
-# 3.6.13：作品 key 的 owner 反查索引。分组改按圈子名后，作品的展示群组名（circle）
+# 作品 key 的 owner 反查索引。分组改按圈子名后，作品的展示群组名（circle）
 # 可能≠其 key 的 owner（真实目录 _group，如「富士やま」目录归入 TOZAN_BU 圈子）；
 # 画师页/续读/收藏按「目录名+作品名」寻址时 find_group 会落空，用这里兜底——既让作品
 # 打得开，又保证阅读上报键（group/name）与 DB key 一致、进度不脱节。缓存随 groups 身份失效。
@@ -340,7 +357,7 @@ def _on_unhandled(e):
 # 主题背景图与图库图片公开：<img> 标签带不了 X-Token 头，图库列表等数据接口仍要令牌
 PUBLIC_ENDPOINTS = {"index", "static", "api_theme_bg_get", "api_theme_gallery_image",
                     "api_theme_hero_get",
-                    # 3.6.144 扫码配对：新手机还没有任何令牌，claim 只能靠票据本身鉴权
+                    # 扫码配对：新手机还没有任何令牌，claim 只能靠票据本身鉴权
                     # （128 bit 随机 + 120 秒 + 一次性）。不放进来的话"第一次绑定"永远调不通。
                     "api_pair_claim", "api_pair_attest"}
 
@@ -351,9 +368,9 @@ PUBLIC_ENDPOINTS = {"index", "static", "api_theme_bg_get", "api_theme_gallery_im
 # _lib_touch 的）整个请求期持有 SCAN_LOCK，后台重扫与 force 重扫同样在其上排队——
 # 文件操作与扫描永远不重叠。
 #
-# 3.6.45（审计 P1-3）：清单原先是**手工维护的字面量集合**，正确性依赖"新增写端点的人
+# （审计 P1-3）：清单原先是**手工维护的字面量集合**，正确性依赖"新增写端点的人
 # 记得回来改 45 行外的另一个 set"——它已经腐坏过（api_supplement_info/title 各写两遍，
-# 另有 3.6.36 加的端点因自锁风险被迫删掉）。现在改为**定义处登记**：给端点函数加
+# 另有 加的端点因自锁风险被迫删掉）。现在改为**定义处登记**：给端点函数加
 # `@mutating`，清单由装饰器填充，遗漏在导入期即暴露。测试
 # tests/test_v330_swr_cache.py::test_mutation_gate_covers_all_lib_touch_endpoints 仍按
 # 调用图闭包反查，双向对账（漏登记 / 登记了却不再写）都报错 —— 该测试是这条不变量的守门人。
@@ -379,7 +396,7 @@ _AUTH_401_AT = 0.0       # 401 诊断日志的节流时钟（60 秒最多一条�
 
 
 def _auth_reject(given):
-    """鉴权失败时留一条可查的痕迹（3.6.168）。
+    """鉴权失败时留一条可查的痕迹。
 
     2026-10-29 的故障是"设备令牌明明还在手机里、所有设备却恒定 401"，而日志里
     **一个字都没有**——拒绝请求走得完全安静，人只能靠猜。这里记下"谁、要什么、
@@ -401,7 +418,7 @@ def _auth_reject(given):
 def _token_gate():
     """远程访问鉴权：主令牌 **或** 设备令牌，其余一律拒绝。
 
-    **fail-closed（3.6.147）**：旧版在主令牌为空时直接 `return None`，等于"删掉主令牌
+    **fail-closed**：旧版在主令牌为空时直接 `return None`，等于"删掉主令牌
     = 远程端口裸奔"。现在主令牌可以不存在（只用扫码配对），但鉴权不能因此消失——
     没有主令牌时只接受设备令牌，两者都没有就 401。
 
@@ -410,7 +427,7 @@ def _token_gate():
     （<img>/<video> 标签无法带自定义头，走 query）；本机访问一律免门禁——
     远程进程虽监听 0.0.0.0:8766，但只有本机能走 127.0.0.1，外部设备到不了回环。
 
-    **"本机"必须按真实客户端判，不能直接看 `request.remote_addr`（3.6.148 修）**：
+    **"本机"必须按真实客户端判，不能直接看 `request.remote_addr`（修）**：
     远程访问改由 Tailscale serve 终结 TLS 后，tailscaled 恒从 127.0.0.1 反代，
     照旧判会把**tailnet 内所有设备**当成本机放行——实测无令牌 `GET /api/library`
     返回 200 与全量数据，比加 HTTPS 之前更宽。判定规则见 `services/netaddr.py`。
@@ -426,12 +443,18 @@ def _token_gate():
     # `token and` 不能省：两边都为空时 compare_digest("", "") 返回 True —— 那等于放行一切。
     if token and secrets.compare_digest(given.encode("utf-8"), token.encode("utf-8")):
         return None
-    # 3.6.144：设备令牌（扫码配对用一次性票据换来的长期凭据，`dev-` 前缀）。
+    # 设备令牌（扫码配对用一次性票据换来的长期凭据，`dev-` 前缀）。
     # 它与主令牌**并列**有效：某台手机泄露时只吊销那一台，不必改主令牌把所有设备一起踢下线。
     from services import pair_devices
     device_id = pair_devices.verify(common.STATE_DIR, given)
     if device_id:
         pair_devices.touch(common.STATE_DIR, device_id)   # 最近使用时间，5 分钟节流写盘
+        # 二级权限（3.9.41）：设备令牌也认角色。主令牌不走到这里——它就是这台机器的钥匙，
+        # 永远按开发者算。判据只看凭据本身，因为网页端/安卓端从不发"我的角色"这种头。
+        from services import role_gate
+        banned, why = role_gate.blocked(request.endpoint, common.STATE_DIR, device_id)
+        if banned:
+            return jsonify({"ok": False, "message": why}), 403
         return None
     _auth_reject(given)
     return jsonify({"ok": False, "message": "需要访问令牌（X-Token）或已配对设备"}), 401
@@ -444,12 +467,14 @@ CFG_PORT_BIND = None     # 显式 --port 启动时的绑定端口（仅显示用
 # 面板自重启（2026-09-22）：Python 只在启动时加载代码，改完 app.py 必须重启才生效 ——
 # 这个坑已经让"改了却没生效"发生过两次。现在面板自己知道"代码已更新"，网页顶部提示 + 一键重启。
 # ---------------------------------------------------------------
-_WATCH_FILES = ("app.py", "djc_parse.py", "common.py", "meta_store.py", "index_launcher.py", "VERSION")
+_WATCH_FILES = ("app.py", "djc_parse.py", "common.py", "meta_store.py", "VERSION")
 # 3.7 结构重构：panel/ 包内模块同样是面板代码，改动后也须重启才生效。
-# 3.7.55：services/ routes/ crawlers/ 同理——此前只盯 app.py 与 panel/，
+# services/ routes/ crawlers/ 同理——此前只盯 app.py 与 panel/，
 # 改这三处的代码**不会**触发"代码已更新"提示，也不会让一键重启真的重启
 # （_panel_needs_restart 判否 → 端点直接回"无需重启"），
 # 表现为"改完测试接口还是老行为"，排查过很久。
+# 3.9.50：旧启动器 index_launcher.py 已删除，这里跟着去掉；desktop/ 是壳自己的代码，
+# 面板进程重启它没有意义（壳由用户手动重开），所以刻意不盯。
 for _pkg in ("panel", "services", "routes", "crawlers"):
     try:
         _WATCH_FILES += tuple(_pkg + "/" + _n
@@ -459,42 +484,42 @@ for _pkg in ("panel", "services", "routes", "crawlers"):
         continue                      # 目录不存在（精简部署）→ 跳过，不影响其它包
 
 
-# ---- 面板自重启（3.6.56 Stage7 抽至 services/panel_admin.py；再导出保持 app.* 命名面）----
-# ---- 原作分区归一（3.6.56 Stage7 抽至 services/originals.py；再导出保持 app.* 命名面）----
-# ---- 词条身份归一（3.6.57 Stage7 抽至 services/identity.py；再导出保持 app.* 命名面）----
-# ---- 删除/改名/合并（3.6.58 Stage7 抽至 services/manage.py；再导出保持 app.* 命名面）----
+# ---- 面板自重启（Stage7 抽至 services/panel_admin.py；再导出保持 app.* 命名面）----
+# ---- 原作分区归一（Stage7 抽至 services/originals.py；再导出保持 app.* 命名面）----
+# ---- 词条身份归一（Stage7 抽至 services/identity.py；再导出保持 app.* 命名面）----
+# ---- 删除/改名/合并（Stage7 抽至 services/manage.py；再导出保持 app.* 命名面）----
 # ---- inbox（Stage7 抽至 services/inbox.py；再导出保持 app.* 命名面）----
 from services.inbox import (  # noqa: E402
     _inbox_pseudo_work, _find_work_by_key, _inbox_dir, _inbox_parts, _find_content_dup,
     _inbox_propose, _unfiled_collect, _inbox_sync, _inbox_repair_states, _inbox_confirm_one,
+    _inbox_rebind_after_rename, _inbox_zip_dirs, _zip_inbox_dir, _inbox_proposal_live,
 )
-# ---- 导入流水线（3.6.80 从 inbox.py 拆至 services/inbox_import.py；再导出保持 app.* 命名面）----
+# ---- 导入流水线（从 inbox.py 拆至 services/inbox_import.py；再导出保持 app.* 命名面）----
 from services.inbox_import import (  # noqa: E402
-    _circle_authors, _other_info_of, _sanitize_note, _safe_subpaths, _import_status,
-    _import_resolve_and_name, _import_process, _import_sort, _import_sniff_ext,
-    _find_batch_dup, _import_archive, _import_single, _import_resolve_folder, _import_group,
+    _circle_authors, _other_info_of, _sanitize_note,
+    _import_resolve_and_name, _import_process, _import_sniff_ext,
 )
 # ---- library（Stage7 抽至 services/library.py；再导出保持 app.* 命名面）----
-# ---- scan / coop（3.6.60 Stage7 / 3.6.69；再导出保持 app.* 命名面）----
+# ---- scan / coop（Stage7 / ；再导出保持 app.* 命名面）----
 from services.scan import (  # noqa: E402
     _normalize_identity, _reresolve_cached_work, make_work, collect_works_in_dir,
     build_group, _work_belongs, _archive_dest_dir, _merge_alias_circles, scan_groups,
 )
-# 3.6.151：社团「入库时间记账 + 排序」拆到 services/group_order.py（scan.py 顶到 400 行预算）；
+# 社团「入库时间记账 + 排序」拆到 services/group_order.py（scan.py 顶到 400 行预算）；
 # 旧名字在这里做别名，`h()._group_arrival(...)` / `app.sort_groups(...)` 的调用面不变。
 from services.group_order import (  # noqa: E402
     group_arrival as _group_arrival, groups_prune as _groups_prune, sort_groups,
 )
-from services.coop import _coop_primary, _work_coop_circles, _build_coop_groups  # noqa: E402
-# ---- index_cache（3.6.60 Stage7；再导出保持 app.* 命名面）----
+from services.coop import _archive_dir_name, _archive_subdir, _work_coop_circles, _build_coop_groups  # noqa: E402
+# ---- index_cache（Stage7；再导出保持 app.* 命名面）----
 from services.index_cache import (  # noqa: E402
     _lib_touch, _scan_ctx, _ctx_stale,
     _kick_rescan, _originals_hash, _index_load, _prime_known_registry,
     _index_save, _work_to_cache, _work_from_cache,
     _index_get_work, _index_put_work, _merge_manual_originals,
-    _do_scan, get_library,
+    _do_scan, get_library, _kick_reconcile, _reconcile_worker,
 )
-# ---- queries（3.6.60 Stage7；再导出保持 app.* 命名面）----
+# ---- queries（Stage7；再导出保持 app.* 命名面）----
 from services.queries import (  # noqa: E402
     find_group, _work_by_owner_key, find_work,
     _work_key, _group_physical_dir, _work_ver,
@@ -508,7 +533,7 @@ from services.opener import (  # noqa: E402
 )
 # ---- appenv（Stage7 抽至 services/appenv.py；再导出保持 app.* 命名面）----
 from services.appenv import (  # noqa: E402
-    setup_logging, config_payload, _browser_open_suppressed, client_scope,
+    setup_logging, config_payload, client_scope,
 )
 # ---- server（Stage7 抽至 services/server.py；再导出保持 app.* 命名面）----
 from services.server import (  # noqa: E402
@@ -518,12 +543,14 @@ from services.manage import (  # noqa: E402
     _delete, _delete_once, _invalidate_after_delete,
     _path_in_root, _path_same_or_under, _purge_circle_dir,
     _split_work_name, _work_group_name, _resolve_archive_term,
-    _apply_rename, _merge_circle_into, _clean_empty_dirs,
-    _same_path, _same_size_file, _same_content,
+    _apply_rename, _merge_circle_into, merge_circle_core, _clean_empty_dirs,
+    _same_path, _same_size_file, _same_content, _sanitize_full_name,
 )
+# ---- 归档归位（扫描前自动把"已降级为画师"的社团目录并入真社团）----
+from services.reconcile import demoted_circles, auto_reconcile  # noqa: E402
 from services.identity import (  # noqa: E402
     _canon_circle, _registry_from_lib, _term_key, _term_index,
-    _main_circle_of, _canon_circle_resolved, _resolve_bare, _author_aliases,
+    _main_circle_of, _pick_main_circles, _canon_circle_resolved, _resolve_bare, _author_aliases,
     _circle_aliases, _original_aliases, _canon_circle_name, _canon_author,
     _canon_author_resolved,
     _ensure_known_registry, _known_learn, _dissolved_circles, _term_whitelist,
@@ -538,7 +565,7 @@ from services.originals import (                                          # noqa
 )
 from services.panel_admin import (                                        # noqa: E402
     _disk_panel_version, _panel_needs_restart, _validate_fresh_code,
-    _exec_self, _schedule_exec,
+    _exec_self, _schedule_exec, _redirect_output_to_log, _child_log_path,
 )
 
 
@@ -547,7 +574,7 @@ from services.panel_admin import (                                        # noqa
 # 导致待定词条新建重复目录（つかこ/くりもも 案例）。
 
 
-# 待定词条印证索引（3.6.12）：每轮扫描刷新一次，扫描期内复用（DB 只查两条，毫秒级）。
+# 待定词条印证索引：每轮扫描刷新一次，扫描期内复用（DB 只查两条，毫秒级）。
 #   circles: 归一键 -> 社团规范名   —— **只认 works.circle**（文件名里确实解析出
 #            [社团 (画师)] / [社团] 结构）。目录名（circles 表 / group_name）一概不算：
 #            文库里大量目录其实是画师名（如「富士やま」），把它们当社团会把画师反判成社团。
@@ -556,16 +583,26 @@ from services.panel_admin import (                                        # noqa
 _TERMS_TTL = 900.0
 
 
-# 词条黑名单：命中（子串、不区分大小写）的词条不视为社团名/个人名/待定词条。
-# 内置规则 + config.json 的 term_blacklist 可自行追加（如 ["某词"]）。
-_TERM_BLACKLIST_BUILTIN = ["重嵌", "digital", "無邪気", "dl版", "風的工房", "pixiv"]
-# 豁免名单：命中豁免词的词条即使撞上黑名单也照常采纳（如真实社团 Digital Lover
-# 含 "digital" 子串）。config.json 的 term_whitelist 可自行追加。
-_TERM_BLACKLIST_EXEMPT = ["digital lover"]
+# ---------------- 词条名单（出厂种子 + 同步，3.9.30）----------------
+# 三份名单（汉化组关键词 / 黑名单 / 豁免）都是**用户数据**：首次启动写进 config.json，
+# 之后可增删改、删光不回填。以前它们是硬编码常量，用户遇到"真实社团名撞上噪声词"
+# 只能改代码（2026-11-15 报的 `[Lithiumの個人サークル (Lithium)]` 即此）。
+# 实体在 services/term_lists.py —— app.py 已顶到 800 物理行上限，这块自洽可拆。
+from services.term_lists import (  # noqa: E402
+    TERM_BLACKLIST_SEED as _TERM_BLACKLIST_BUILTIN,
+    TERM_EXEMPT_SEED as _TERM_BLACKLIST_EXEMPT,
+    apply_term_lists as _apply_term_lists, seed_term_lists as _seed_term_lists,
+    terms_signature as _terms_signature,
+)
+
+# import 时同步一次（**只读 CFG，不写盘**）：解析层立刻有名单可用。
+# 播种写盘（_seed_term_lists）放在 services/server.main()——绝不能在 import 阶段落地，
+# 测试 import app 会穿过真实 config.json。
+_apply_term_lists()
 
 
 # ---------------- 别名登记（Hydrus siblings）：多名归并到正名 ----------------
-# 3.6.11 起同一套接口服务两种对象：**笔名（画师）** 与 **社团名**——
+# 同一套接口服务两种对象：**笔名（画师）** 与 **社团名**——
 #   * kind=author（默认）：老行为，作品的作者字段/标签归并到正名画师；
 #   * kind=circle（新增）：被登记为别名的社团不再单列，其作品并入正名社团（见
 #     _merge_alias_circles；作品 path 与 key 不变，随时可撤销）。
@@ -597,14 +634,14 @@ UPLOAD_TMP = os.path.join(CACHE_DIR, "upload")   # 3.7 Stage3：上传分块临�
 
 # ---------------------------------------------------------------
 # 爬虫管理：subprocess 拉起独立脚本（保持「爬虫不 import app」的既有边界）。
-# 3.6.7：三个任务（wnacg 主爬 / JM索引 / JM直连）可同时独立运行，各自一个子进程、
+# 三个任务（wnacg 主爬 / JM索引 / JM直连）可同时独立运行，各自一个子进程、
 # 一份断点 state、一个日志文件、一套清单；互不排斥也互不污染。
 # 断点进度：wnacg 用 crawl_state.json（清单级），jmdl 用 crawl_state_jmdl.json；
 # jm 索引模式无断点概念（每次全量重跑，结果落 jm_id_map.txt）。
 # 日志：wnacg 脚本自写 crawl_log.txt；jm/jmdl 只 print，stdout 由本模块分别接进
 # crawl_log_jm.txt / crawl_log_jmdl.txt（否则三任务并发时日志会交错成乱码）。
 # ---------------------------------------------------------------
-# ---- 爬虫状态/清单/日志已拆到 services/crawl.py（3.6.25）----
+# ---- 爬虫状态/清单/日志已拆到 services/crawl.py----
 from services.crawl import (                                   # noqa: E402
     _CRAWL_LIST_WNACG, _CRAWL_LIST_JM, _CRAWL_LIST_JMDL_T, _CRAWL_LIST_JMDL_I,
     _CRAWL_LIST_NH, _CRAWL_LIST_NHDL, _CRAWL_LIST_EH, _CRAWL_LIST_INDEX,
@@ -622,7 +659,7 @@ from services.crawl import (                                   # noqa: E402
     crawl_script_path, available_kinds,
 )
 
-# ---- 全爬虫域的两段式任务引擎（3.7.58）----
+# ---- 全爬虫域的两段式任务引擎----
 # 五个爬取任务改为「先锁定作品 → 再集中爬取」，进度由本进程任务快照对外，
 # 面板/APP 不再靠日志文本反推。挂到 app 上供 routes/crawl.py 用 h() 取。
 from services.crawl_run import (                               # noqa: E402
@@ -631,7 +668,7 @@ from services.crawl_run import (                               # noqa: E402
     read_entries as crawl_run_entries, KIND_LABELS as crawl_kind_labels,
 )
 
-# ---- 「按作者/社团/原作爬取」（3.7.54）：探测 + 勾选下载 ----
+# ---- 「按作者/社团/原作爬取」：探测 + 勾选下载 ----
 # 探测层只读站点（搜索/封面）；勾选层在本进程线程里下载并入库，
 # 所以两者的命名面都要挂在 app 上，供 routes/probe.py 用 h() 取。
 from services.crawl_probe import (                             # noqa: E402
@@ -642,7 +679,7 @@ from services.crawl_pick import (                              # noqa: E402
 )
 
 
-# 注：原「/api/uncat/archive-all」（未分类一键归档）已于 3.6.3 移除——
+# 注：原「/api/uncat/archive-all」（未分类一键归档）已于 移除——
 # 「未分类」不再是文库里的一个组，待整理的作品统一收进 _app/_inbox 成为待确认项，
 # 归档动作由收件箱自身的「一键入库」（/api/inbox/confirm-all）承担：
 # 它同样会按文件名解析社团、规范化命名，识别不出词条的保持待确认等待人工处理。
@@ -678,7 +715,7 @@ _EXPORT_MIME = {".zip": "application/zip", ".cbz": "application/zip",
 # ---------------------------------------------------------------
 # ---------------------------------------------------------------
 # 收件箱（M3 提案式入库）：_inbox/ 目录发现 → 解析提案 + 内容哈希去重 → 确认归档
-# 目录位置：**程序目录内部** _app/_inbox（3.6.3 起；此前在 文库根/_inbox）。
+# 目录位置：**程序目录内部** _app/_inbox（此前在 文库根/_inbox）。
 #   理由：下划线前缀的功能性目录与「作品类目录」天然区分；放进 _app 后文库根只剩真实社团目录，
 #   不再出现任何功能性/中文目录，也不会被误当成作品 dir 参与扫描。
 # 四个来源进同一队列：爬虫落盘（crawl_wnacg 的 STAGING_DIR）、手动放入 _app/_inbox、
@@ -703,32 +740,36 @@ _APK_VER_RE = re.compile(r"(?i)index[-_]?v?(\d+)\.(\d+)\.(\d+)(?:.*?(\d+))?\.apk
 
 
 # ---------------------------------------------------------------
-# 路由注册（3.6.53 Stage6）：按域拆到 routes/，逐批迁移。
-# 新域名在这里 register(app)；routes/*.py 一律 h() 取值，不 import app。
-# ---------------------------------------------------------------
-# ---------------------------------------------------------------
-# 路由注册（3.6.53 Stage6）：按域拆到 routes/，逐域独立提交。
-# routes/*.py 一律 h() 取值，不 import app（避免 __main__ 双实例）。
+# 路由注册（Stage6）：按域拆到 routes/，逐域独立提交。
+# （Stage B）：routes/ 与 services/ 一律**函数内 `import app`** 取值。
+# 模块级 import 会成环——app.py 执行到一半时它们才被导入，见 docs/architecture.md §6.1。
 # ---------------------------------------------------------------
 import routes.admin as _routes_admin                                          # noqa: E402
 import routes.authors as _routes_authors                                      # noqa: E402
 import routes.crawl as _routes_crawl                                          # noqa: E402
+import routes.extlib as _routes_extlib                                        # noqa: E402
+import routes.extlib_fetch as _routes_extlib_fetch                            # noqa: E402
+import routes.extlib_norm as _routes_extlib_norm                              # noqa: E402
+import routes.extlib_import as _routes_extlib_import                          # noqa: E402
 import routes.inbox as _routes_inbox                                          # noqa: E402
 import routes.library as _routes_library                                      # noqa: E402
 import routes.manage as _routes_manage                                        # noqa: E402
 import routes.manage_circle as _routes_manage_circle                          # noqa: E402
 import routes.media as _routes_media                                          # noqa: E402
+import routes.pages as _routes_pages                                          # noqa: E402
 import routes.meta as _routes_meta                                            # noqa: E402
 import routes.originals as _routes_originals                                  # noqa: E402
+import routes.favorites as _routes_favorites                                  # noqa: E402
 import routes.probe as _routes_probe                                          # noqa: E402
 import routes.theme as _routes_theme                                        # noqa: E402
 import routes.pair as _routes_pair                                        # noqa: E402
-import routes.remote as _routes_remote                                    # noqa: E402
 
-for _m in (_routes_library, _routes_media, _routes_authors, _routes_meta,
-           _routes_originals, _routes_crawl, _routes_inbox, _routes_manage,
+for _m in (_routes_library, _routes_media, _routes_pages, _routes_authors, _routes_meta,
+           _routes_originals, _routes_crawl, _routes_inbox, _routes_extlib,
+           _routes_extlib_fetch, _routes_extlib_norm, _routes_extlib_import,
+           _routes_manage,
            _routes_manage_circle, _routes_admin, _routes_probe,
-           _routes_theme, _routes_pair, _routes_remote):
+           _routes_theme, _routes_pair, _routes_favorites):
     _m.register(app)
 
 

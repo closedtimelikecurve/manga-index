@@ -89,6 +89,7 @@ object DownloadManager {
         it.silent = silent
         items.add(it)
         autoPopup = true
+        DownloadHub.onLocalStart()      // 3.9.11：工具栏下载图标立刻亮起（不等下一轮采样）
         pump()
         return true
     }
@@ -112,6 +113,7 @@ object DownloadManager {
         it.state = DlState.QUEUED
         it.error = ""
         autoPopup = true
+        DownloadHub.onLocalStart()      // 3.9.11：继续下载同样要让工具栏图标回到"在跑"
         pump()
     }
 
@@ -177,7 +179,8 @@ object DownloadManager {
      * null = 通过。顺序即语义：可下载性 → 格式 → size → 磁盘空间（目标体积 + 64MB 余量）。
      */
     private fun precheckDownload(ctx: Context, m: Api.ExportManifest): String? {
-        if (!m.downloadable) return AppI18n.s("文件夹作品暂不支持导出下载")
+        // 3.7.124：服务端只剩压缩包作品，manifest 一律 downloadable，原先那条
+        // 「文件夹作品暂不支持导出下载」的分支已无对象（字段仍保留，客户端兼容旧面板）。
         val ext = m.file.substringAfterLast('.', "").lowercase()
         if (ext !in setOf("zip", "cbz")) return AppI18n.s("暂仅支持 zip/cbz 包下载到本地")
         if (m.size <= 0) return AppI18n.s("清单异常（size=0），已取消")
@@ -209,6 +212,13 @@ object DownloadManager {
             kinds = kinds, circle = m.circle, personals = m.personals, tags = m.tags,
             cover = cover.exists(), downloadedAt = System.currentTimeMillis() / 1000,
             serverSize = m.size, serverMtime = m.mtime))
+        // 3.7.126 需求①：下载完成后把服务端阅读进度一并写进本地镜像——本地续读从
+        // 上次联网读到的那页接着来，不从第 1 页重开。失败不致命（进度只是兜底增强）。
+        try {
+            val rd = Api.readingState(it.key)
+            if (rd.lastPage > 0 || rd.finished)
+                LibraryStore.saveLocalProgress(ctx, it.key, rd.lastPage, rd.finished)
+        } catch (_: Exception) { }
         it.done = if (it.total > 0) it.total else dest.length()
         it.state = DlState.DONE
         onShelfChanged?.invoke()

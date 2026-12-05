@@ -52,7 +52,7 @@ fun DownloadsScreen(onBack: () -> Unit, onCheckUpdates: () -> Unit, checking: Bo
     val ctx = LocalContext.current
     BackHandlerOn(onBack)                                  // 3.6.124：系统返回键不再退出 App
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(16.dp, 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        AppTopBarShell {
             Text("←", color = Color(0xFFF2EEFA), fontSize = 20.sp,
                 modifier = Modifier.clickable { onBack() }.padding(end = 10.dp))
             Text(AppI18n.s("⬇ 下载管理"), color = Color(0xFFF2EEFA), fontSize = 18.sp, modifier = Modifier.weight(1f))

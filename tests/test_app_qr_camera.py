@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""3.7.83 双端两条体验修正的守卫：
+"""双端两条体验修正的守卫：
 
 ① 顶部功能栏必须是实色——用户第三次报"还是有透明度"，根因是首页搜索栏用主副色
    0x33 渐变、分区搜索栏干脆没底色（背景图直接透上来）；
@@ -30,17 +30,35 @@ def _kt_code(name):
 def test_top_bars_are_tinted_but_opaque():
     """功能栏既要"有颜色"，又不能靠半透明（半透明 = 背景图透上来）。
 
-    3.7.83 一刀切成实色 `CARD_BG`，结果颜色没了、只剩近黑紫底（用户嫌难看）；
-    3.7.84 起统一走 `barTint()`：主副色 `compositeOver(CARD_BG)` 后是**不透明**色，
+    一刀切成实色 `CARD_BG`，结果颜色没了、只剩近黑紫底（用户嫌难看）；
+    统一走 `barTint()`：主副色 `compositeOver(CARD_BG)` 后是**不透明**色，
     视觉上等于旧版"染色渐变"，但背景透不过来。所以这里同时守两件事：
     必须用 barTint，且源码里不许再出现 0x33/0x22 这类半透明染色。"""
     common = _kt_code("FeaturesCommon")
     assert "internal fun barTint(" in common, "缺少不透明染色助手"
     assert "compositeOver(CARD_BG)" in common, "barTint 没有压进不透明底色（仍会透）"
-    for name in ("FeaturesHome", "RegionSearchBar"):
+    # 3.7.142：一级三屏的搜索栏合并成 Level1TopBar（RegionSearchBar.kt），
+    # 首页/续读/喜爱不再各自画功能栏 —— 上色只在这一处守，另加"不许再塞回页面"。
+    for name in ("RegionSearchBar",):
         code = _kt_code(name)
         assert "barTint(" in code, "%s 的功能栏没上色（会退回近黑紫底）" % name
         assert "copy(alpha = 0x33" not in code and "copy(alpha = 0x22" not in code,             "%s 又用半透明给功能栏染色（背景会透上来）" % name
+
+
+def test_level1_top_bar_is_uniform_across_tabs():
+    """一级三屏顶栏是同一条，且并入全 App 统一外壳（3.7.144 定规格 / 3.7.145 收壳）。
+
+    事故：合并前首页是"8dp 内边距 + 0.22 浓度"、续读/喜爱是"4dp + 0.16"，两套外观在各自
+    页面里都能自洽；3.7.142 合并后并排放在 pager 上就露馅了——用户："首页的更宽，
+    其他一级页的更窄"。现按用户口径统一：高度 4dp、颜色 0.22，且不许再按 tab 分叉。
+    """
+    code = _kt_code("RegionSearchBar")
+    body = code[code.index("internal fun Level1TopBar("):]
+    body = body[:body.index(chr(10) + "}")]   # 只取 Level1TopBar 本体（二级页另有 RegionSearchBar）
+    assert "AppTopBarShell {" in body, "一级顶栏没走统一外壳（底色/内边距/行高会再分叉）"
+    assert "0.16f" not in body, "顶栏又按 tab 分叉成淡带（用户要求颜色统一为首页）"
+    assert "if (home)" not in body, "顶栏还按 home 分支改规格（用户要三屏一致）"
+    assert "padding(" not in body or "vertical" not in body, "顶栏又自己写内边距了（应交给外壳）"
 
 
 # ---------- ② 实时扫码 ----------

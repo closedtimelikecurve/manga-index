@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""3.6.122 图库「按端选用」+ 内置图回归。
+"""图库「按端选用」+ 内置图回归。
 
 用户需求：图库是**共用的**一份（两端看到同一批图），但**选中的图可以不同**
 （电脑挑 A、手机挑 B，互不覆盖）；默认图与基础图要出现在图库里，且内置图不可删。
@@ -83,7 +83,7 @@ def test_two_clients_keep_different_selections(env):
 
 
 def test_missing_client_defaults_to_app(env):
-    """≤3.7.78 的旧 APK 不带 client：必须落 app 槽位，永不覆盖网页的选择。"""
+    """≤旧 APK 不带 client：必须落 app 槽位，永不覆盖网页的选择。"""
     name = _upload(env, PNG_A)
     assert _select(env, name).status_code == 200          # 不带 client
     j = _list(env)

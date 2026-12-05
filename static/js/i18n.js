@@ -1,6 +1,8 @@
 /* 本地同人志文库 前端 · i18n.js
    3.6.115：多语言框架。key = 简体中文原文（基准语言，无需字典）；
-   语言包数据 3.6.116 起按语言拆成 i18n_lang_*.js（每片一句 I18N_PACKS['xx'] = {…}），
+   语言包数据在 i18n_lang_*.js 里（每语言一个文件，`I18N_PACKS['xx'] = {…}` 一句写完）。
+   3.6.116~3.6.151 曾按"每片不超过 400 行代码"拆成每语言 4 片（共 28 个 <script>），
+   3.6.244 起语言包改走 quality_gate 的 data_lines 预算（数据不是逻辑），合并回一片。
    本文件只负责**先建空壳**，缺译自动回退 key 本身。
    语言偏好 localStorage `djc_lang`；首次进入按 navigator.language 预填（非库内语言 → English）。
    静态 DOM 用 data-i18n（textContent）/ data-i18n-ph（placeholder）标注，i18nApplyDom() 扫描替换；

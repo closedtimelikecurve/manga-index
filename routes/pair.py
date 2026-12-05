@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""routes/pair.py —— 扫码配对（3.7.77 建；3.6.144 改为一次性票据）。
+"""routes/pair.py —— 扫码配对（建；改为一次性票据）。
 
 ## 三个端点
 
@@ -9,7 +9,7 @@
 | `GET /api/pair/qr` | 签发一张票据并编码成 SVG，返回 `{ok, svg, expiresIn, url}` | 需令牌 |
 | `POST /api/pair/claim` | **用票据换设备令牌**；票据一次性作废 | **不需要令牌**（票据就是凭据） |
 
-## 为什么改（3.6.144）
+## 为什么改
 
 原先二维码里编的是 `config.json` 的**长期主令牌**：拍一张照 = 永久拿到整个文库的读写权，
 而且没有过期、没法吊销（`docs/pair-security-2026-10-27.md` 的 R1/R2/R5）。
@@ -70,7 +70,7 @@ def _from_local_proxy():
 
 
 def _scheme():
-    """外部真实协议（3.6.148）。
+    """外部真实协议。
 
     直连：看 `request.is_secure`（wsgi.url_scheme）。
     反代：看 `X-Forwarded-Proto`，仅当代理连接来自回环（见 `_from_local_proxy`）。
@@ -105,7 +105,7 @@ def _client_ip():
 def _link(target):
     """当前链路怎么加密的（前端要据此给不同级别的提示）。
 
-    判定顺序（3.6.148 起）：**先看二维码里那个地址本身**，再看隧道，最后才看请求——
+    判定顺序（）：**先看二维码里那个地址本身**，再看隧道，最后才看请求——
     因为手机真正要连的是 `target["url"]`，前端警告必须针对它而不是当前这个页面。
     典型场景：本机 8765 页面（http 明文、回环免鉴权）打开配对，而 `pair_url` 给的是
     `https://…ts.net`——此处若按 `request.is_secure` 判，会误报"明文"。
@@ -127,7 +127,7 @@ def api_pair_info():
     return jsonify({
         "ok": True,
         "url": target["url"],
-        # 3.6.144：**不再返回 token** —— 二维码里放一次性票据，长期凭据只在 claim 时签发一次
+        # **不再返回 token** —— 二维码里放一次性票据，长期凭据只在 claim 时签发一次
         "canPair": target["ok"],
         "reason": target["reason"],
         "source": target["source"],
@@ -137,8 +137,8 @@ def api_pair_info():
         "ticketTtl": _ttl(),
         # 主令牌现在是可选的（只用扫码配对也能跑）；前端据此决定按钮是"生成"还是"轮换"
         "hasMainToken": bool(str(common.CFG.get("token") or "").strip()),
-        # 3.6.146：服务器身份指纹（给人核对）+ 链路加密级别（前端据此警告明文）
-        # 3.6.148：secure 改判"二维码地址是否 TLS"，与 link 同源——反代后面才准
+        # 服务器身份指纹（给人核对）+ 链路加密级别（前端据此警告明文）
+        # secure 改判"二维码地址是否 TLS"，与 link 同源——反代后面才准
         "fingerprint": server_identity.fingerprint(_state_dir()),
         "secure": str(target.get("url") or "").startswith("https://"),
         "link": _link(target),          # 复用上面已算好的探测结果，别再跑一次 TCP 探测
@@ -172,7 +172,7 @@ def api_pair_qr():
 def api_pair_claim():
     """票据换设备令牌。**一次性**：同一个票据第二次一定失败。
 
-    3.6.162：请求可带 `m`（机器码，APP 用 ANDROID_ID）与 `t`（APP 本地已有的设备令牌）。
+    请求可带 `m`（机器码，APP 用 ANDROID_ID）与 `t`（APP 本地已有的设备令牌）。
     机器码已登记时**不再新建设备**：旧 token 对得上就原样返回（连 token 都不换），
     对不上（APP 重装）则复用同一个 deviceId、只轮换 token。识别逻辑在
     `pair_devices.issue`，这里只负责把两个可选字段递下去。
@@ -219,7 +219,7 @@ def api_pair_attest():
 
 
 def api_pair_devices():
-    """已配对设备列表（3.6.145）。只回名称/时间，**不含令牌哈希**。"""
+    """已配对设备列表。只回名称/时间，**不含令牌哈希**。"""
     return jsonify({"ok": True, "devices": pair_devices.list_devices(_state_dir())})
 
 

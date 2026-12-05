@@ -96,7 +96,7 @@ $('#btnMaint').addEventListener('click', e => {
   closeAllModals();
   const r = e.currentTarget.getBoundingClientRect();
   ctxMenu.show(r.left, r.bottom + 6, [
-    { a: 'bl', label: t('词条黑名单'), icon: ICON_WRENCH, run: () => openBlacklistEditor() },
+    { a: 'bl', label: t('词条名单'), icon: ICON_WRENCH, run: () => openBlacklistEditor() },
     { a: 'bk', label: t('备份与恢复'), icon: ICON_DB, run: () => openBackupManager() },
   ], t('文库维护'));
 });
@@ -110,34 +110,9 @@ function closeAllModals() {
   });
 }
 
-/* ---- 词条黑名单编辑器（维护菜单入口） ---- */
-let blBusy = false;
-async function openBlacklistEditor() {
-  if (blBusy) return;                 // 连点两次只发一个请求（原先会两个弹窗同时盖上来）
-  blBusy = true;
-  closeAllModals();
-  let d;
-  try { d = await api('/api/blacklist'); }
-  catch (e) { showToast(tf('%1失败：%2', t('读取'), e.message)); return; }
-  finally { blBusy = false; }
-  $('#blBuiltin').textContent = (d.builtin || []).join('、');
-  $('#blCustom').value = (d.custom || []).join('\n');
-  $('#blExempt').value = (d.exempt || []).join('\n');
-  $('#blModal').classList.remove('hidden');
-}
-$('#blCancel').addEventListener('click', () => $('#blModal').classList.add('hidden'));
-$('#blModal').addEventListener('click', e => { if (e.target === $('#blModal')) $('#blModal').classList.add('hidden'); });
-$('#blSave').addEventListener('click', async () => {
-  const custom = $('#blCustom').value.split('\n').map(x => x.trim()).filter(Boolean);
-  const exempt = $('#blExempt').value.split('\n').map(x => x.trim()).filter(Boolean);
-  try {
-    const r = await api('/api/blacklist', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ custom: custom, exempt: exempt }) });
-    showToast(r.message || t('已保存'));
-    $('#blModal').classList.add('hidden');
-    refresh(true);
-  } catch (e) { showToast(tf('%1失败：%2', t('保存'), e.message)); }
-});
+/* ---- 词条名单编辑器（维护菜单入口）----
+   3.9.30 起实体在 static/js/blacklist_terms.js（三份名单块化：点改、✕ 删、回车加）。
+   拆出去的原因有两个：panel.js 已顶到代码行预算；这块本身就够独立，不值得挤在这里。 */
 
 /* ---- 备份与恢复（元数据时间机器，维护菜单入口） ---- */
 function fmtStamp(ts) {
@@ -291,70 +266,7 @@ async function openPairQr() {
   closeAllModals();                    // 3.6.128：与维护弹窗互斥，避免叠在一起
   $('#pairModal').classList.remove('hidden');
   refreshPairQr();
-  pairLoadRemote();                    // 3.6.151：远程服务开关
   pairLoadDevices();                   // 3.6.145：已配对设备
-}
-
-/* ---------- 远程服务开关（3.6.151）----------
-   用户要求在**网页端二维码页**里直接关掉电脑那边的远程服务（0.0.0.0:8766），
-   不必跑回启动器。手机端故意不提供：8766 停止后没有任何通路能把手机连回去，
-   点了也点不亮，只会被当成 bug（该实现已从 APP 移除）。
-
-   两个必须讲清的事实，界面上直接写出来：
-   1. 停止是「先回包、后动手」（后端延迟 1.5s 杀进程），否则响应发不出去；
-   2. 如果这一页本身就是远程服务提供的（isSelf），停止 = 当场断开本页。 */
-function pairRemoteHtml(st) {
-  if (!st) {
-    return '<span class="pair-remote-state off">● ' + esc(t('远程服务：状态未知')) + '</span>';
-  }
-  const on = !!st.running, self = !!st.isSelf;
-  const btn = on ? t('停止远程服务') : t('启动远程服务');
-  const note = on
-    ? (self ? t('本页正由远程服务提供：停止会立即断开本页，需回电脑启动器重新开启')
-            : t('停止后手机会立刻断连，需要回电脑启动器重新开启'))
-    : t('启动后手机才能通过远程地址访问（需先在电脑上接好远程接入）');
-  return '<span class="pair-remote-state ' + (on ? 'on' : 'off') + '">● ' +
-      esc(on ? t('远程服务：运行中') : t('远程服务：已停止')) + '</span>' +
-    '<button type="button" id="pairRemoteBtn" class="pair-remote-btn' + (on ? ' stop' : '') + '">' +
-      esc(btn) + '</button>' +
-    '<div class="pair-remote-note">' + esc(note) + '</div>';
-}
-
-async function pairLoadRemote() {
-  const box = $('#pairRemote');
-  if (!box) return;
-  let st = null;
-  try { st = await api('/api/remote/state'); } catch (e) { st = null; }
-  box.innerHTML = pairRemoteHtml(st);
-  const btn = $('#pairRemoteBtn');
-  if (btn) btn.addEventListener('click', () => pairToggleRemote(st));
-}
-
-/** 启/停：服务端只回 code，文案在前端翻（7 语才对得上）。 */
-async function pairToggleRemote(st) {
-  const on = !!(st && st.running);
-  if (on && !confirm(t('确定停止远程服务？手机会立刻断连，需要回电脑启动器重新开启。'))) return;
-  const btn = $('#pairRemoteBtn');
-  if (btn) { btn.disabled = true; btn.textContent = t('处理中…'); }
-  try {
-    const d = await api(on ? '/api/remote/stop' : '/api/remote/start', { method: 'POST' });
-    const msg = d.code === 'stopping'
-      ? tf('远程服务将在 %1 秒后停止', d.delay || 2)
-      : { already_stopped: t('远程服务本来就没在运行'),
-          starting: t('远程服务正在启动，几秒后可用'),
-          already_running: t('远程服务已在运行'),
-          self: t('当前就是远程服务进程，无法自启动；请在电脑的面板页操作'),
-          spawn_failed: t('启动失败（无法创建子进程）') }[d.code];
-    showToast(msg || d.message || t('完成'));
-    // 停止要等后端那 1.5 秒过去，否则刷到的还是「仍在运行」
-    setTimeout(async () => {
-      await pairLoadRemote();
-      refreshPairQr();               // 服务状态变了，二维码的可用性跟着变
-    }, on ? 2600 : 1200);
-  } catch (e) {
-    showToast(t('失败') + '：' + e.message);
-    pairLoadRemote();
-  }
 }
 
 /* ---------- 已配对设备（3.6.145） ----------

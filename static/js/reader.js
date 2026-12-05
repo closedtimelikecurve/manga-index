@@ -7,25 +7,33 @@
 /* ---------- 阅读器 v2：页面/滚动 双模式 + 缩放拉条 + 页码拉条 ---------- */
 const reader = {
   open: false, group: null, work: null, total: 0, idx: 0, kinds: [],
+  ext: false,        // 3.7.0 外部库作品：走 /api/extlib/*，不读写阅读进度
   mode: localStorage.getItem('rd_mode') || 'page',   // 'page' | 'scroll'
   zoom: parseInt(localStorage.getItem('rd_zoom') || '100', 10),  // 缩放百分比
 };
 
-async function openReader(group, work) {
+async function openReader(group, work, opts) {
   if (reader.open) return;
+  const ext = !!(opts && opts.ext);
   try {
-    const data = await api('/api/pages?group=' + enc(group) + '&work=' + enc(work));
+    const data = await api(ext
+      ? '/api/extlib/pages?group=' + enc(group) + '&work=' + enc(work)
+      : '/api/pages?group=' + enc(group) + '&work=' + enc(work));
     if (!data.total) { showToast(t('该作品没有可浏览的页面')); return; }
     reader.open = true;
     reader.group = group; reader.work = work;
+    reader.ext = ext;
     reader.total = data.total; reader.idx = 0;
     reader.ver = data.ver || '';      // 页面缓存键：删首页图片后页序变化也能让浏览器丢缓存
     reader.kinds = Array.isArray(data.kinds) && data.kinds.length === data.total ? data.kinds : null;
     // 3.1 继续阅读：拉取上次阅读位置（在线/离线一视同仁，服务端为准）
-    try {
-      const st = await api('/api/reading/state?key=' + enc(group + '/' + work));
-      if (st.last_page > 0 && st.last_page < data.total) reader.idx = st.last_page;
-    } catch (_e) { /* 无记录/离线：从头读 */ }
+    // 3.7.0 外部库作品没有元数据行（进度会与主库同名作品撞 key），一律从头读
+    if (!ext) {
+      try {
+        const st = await api('/api/reading/state?key=' + enc(group + '/' + work));
+        if (st.last_page > 0 && st.last_page < data.total) reader.idx = st.last_page;
+      } catch (_e) { /* 无记录/离线：从头读 */ }
+    }
     try {
       buildReaderDom(data);
       applyMode();
@@ -134,14 +142,14 @@ function loadMediaInto(wrap, n) {
     const v = document.createElement('video');
     v.id = 'rdMedia'; v.controls = true; v.loop = true; v.autoplay = true;
     v.playsInline = true; v.style.opacity = '1';
-    v.src = pageUrl(reader.group, reader.work, n, reader.ver);
+    v.src = readerMediaUrl(n);
     wrap.appendChild(v);
     const pp = v.play(); if (pp && pp.catch) pp.catch(() => {});
   } else {
     const img = document.createElement('img');
     img.id = 'rdMedia'; img.style.opacity = '1';
     img.addEventListener('load', applyZoom);
-    img.src = pageUrl(reader.group, reader.work, n, reader.ver);
+    img.src = readerMediaUrl(n);
     wrap.appendChild(img);
   }
 }
@@ -313,7 +321,7 @@ function preload(n) {
   for (const i of targets) {
     if (isVideoPage(i)) continue;
     const im = new Image();
-    im.src = pageUrl(reader.group, reader.work, i, reader.ver);
+    im.src = readerMediaUrl(i);
   }
 }
 
@@ -331,6 +339,13 @@ function go(delta, anchor) {
 
 function closeReader() {
   reportReading(true);         // 退出兜底：把最终位置落盘（进度同步跨端）
+  // 3.9.12：告诉服务端可以撒手这个压缩包了——阅读页句柄（LRU 缓存）会挡住换源替换改名，
+  // 不主动关就要等别的作品把它挤出去。外部库作品不上报进度，所以这条要独立发。
+  if (reader.group && reader.work) {
+    api('/api/reader/close', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ group: reader.group, work: reader.work, ext: !!reader.ext }) })
+      .catch(() => {});
+  }
   reader.open = false;
   const r = $('#reader');
   if (r) r.classList.add('hidden');

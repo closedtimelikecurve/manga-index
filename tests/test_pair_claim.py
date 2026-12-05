@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""配对端点（3.6.144）：一次性票据 + 设备令牌。
+"""配对端点：一次性票据 + 设备令牌。
 
 守本次安全改造的四条承诺：
 
@@ -115,7 +115,7 @@ def test_device_token_file_has_no_plaintext(env):
     assert dev not in env.devices.read_text(encoding="utf-8")
 
 
-# ---------- 3.6.145：设备列表 / 吊销 / 轮换主令牌 ----------
+# ---------- 设备列表 / 吊销 / 轮换主令牌 ----------
 
 def test_devices_list_and_revoke(env):
     """设备列表不含哈希；吊销后该设备令牌立刻失效（其它设备不受影响）。"""
@@ -173,7 +173,7 @@ def test_credential_endpoints_are_not_public():
         assert name not in main_app.PUBLIC_ENDPOINTS, name
 
 
-# ---------- 3.6.146：挑战-响应与链路状态 ----------
+# ---------- 挑战-响应与链路状态 ----------
 
 def test_attest_endpoint_proves_identity(env):
     """APP 在 claim 之前就能验证"是不是上次那台"：发 nonce 拿 proof。"""

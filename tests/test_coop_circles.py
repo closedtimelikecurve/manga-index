@@ -12,6 +12,7 @@ sys.path.insert(0, PROG_DIR)
 
 import app  # noqa: E402
 import common  # noqa: E402
+from services import coop  # noqa: E402
 import djc_parse  # noqa: E402
 
 JPG = b"\xff\xd8\xff\xe0 fake-jpg"
@@ -200,20 +201,85 @@ def test_loose_coop_archive_splits(lib_env):
 
 # ---------- 归档落位 ----------
 
-def test_archive_lands_in_primary_circle(lib_env):
-    """合作社团作品归档时落到主社团（第一个），不再生成「A、B」目录。"""
+def test_archive_dir_name_keeps_coop_string():
+    """归档目录名取合作串本身（分隔符规范成半角逗号），不是主社团。"""
+    assert app._archive_dir_name("甲社,乙社") == "甲社,乙社"
+    assert app._archive_dir_name("甲社、乙社") == "甲社,乙社"
+    assert app._archive_dir_name("甲社") == "甲社"
+    # 合作社团不按画师分层（画师属于整个合作体，不是某一家的作品）
+    assert app._archive_subdir("甲社、乙社", "[甲社、乙社 (画师一,画师二)] 作品.zip") == ""
+
+
+def test_archive_dest_uses_composite_dir(lib_env, monkeypatch):
+    root = lib_env
+    monkeypatch.setitem(app.CFG, "root", str(root))
+    dest = app._archive_dest_dir("甲社、乙社", "[甲社、乙社] 合作本.zip")
+    assert os.path.basename(dest) == "甲社,乙社"
+
+
+def test_archive_lands_in_composite_dir(lib_env):
+    """`[A,B]` 归档落 `A,B\\` 合成目录（用户 2026-10-31 拍板）。
+
+    旧口径"摊进主社团 A\\"**作废**——合成目录正是本轮要引入的东西。
+    展示层不变：作品仍交叉出现在 A 与 B 两页，不额外单列一个"合成社团"。
+    """
     root = lib_env
     d = root / "待整理"
     d.mkdir()
-    src = d / "[甲社、乙社] 未归档本.zip"
-    with zipfile.ZipFile(str(src), "w") as z:
+    name = "[甲社、乙社] 未归档本.zip"
+    with zipfile.ZipFile(str(d / name), "w") as z:
         z.writestr("01.jpg", JPG)
     app.get_library(force=True)
     w = app.find_work("待整理", "[甲社、乙社] 未归档本")
-    ok, _msg = app._apply_rename(w, "[甲社、乙社] 未归档本.zip")
-    assert ok, _msg
-    lib = app.get_library(force=True)
-    g = _groups(lib)
-    assert "甲社、乙社" not in g
+    ok, msg = app._apply_rename(w, name)
+    assert ok, msg
+    assert (root / "甲社,乙社" / name).exists(), msg
+    assert not (root / "甲社").exists()          # 不再摊进主社团目录
+    g = _groups(app.get_library(force=True))
+    assert "甲社,乙社" not in g and "甲社、乙社" not in g   # 不单列合成社团
     assert g["甲社"] == ["[甲社、乙社] 未归档本"]
     assert g["乙社"] == ["[甲社、乙社] 未归档本"]
+
+
+def test_coop_refs_keeps_every_work_of_the_coop():
+    """合作社团名下**每一部**作品都要进交叉引用，不能只收第一部。
+
+    `if all(x["path"] != w["path"] for x in bucket)` 的 `!=` 翻成 `==` 后，桶里
+    只要已有一条（path 必然不同），条件就为假 —— 后加入的整批作品被静默丢弃。
+    """
+    raw = [("甲社,乙社", [
+        {"name": "一", "path": "D:/lib/一.zip", "circles": ["甲社", "乙社"]},
+        {"name": "二", "path": "D:/lib/二.zip", "circles": ["甲社", "乙社"]},
+    ], None)]
+
+    refs = coop._coop_refs(raw)
+
+    assert [w["name"] for w in refs["甲社"]] == ["一", "二"], refs["甲社"]
+    assert [w["name"] for w in refs["乙社"]] == ["一", "二"], refs["乙社"]
+
+
+def test_coop_refs_dedups_same_path():
+    """同一 path 重复出现只收一次（去重是它的本职，不能反过来变成"只收第一条"）。"""
+    raw = [("甲社,乙社", [
+        {"name": "一", "path": "D:/lib/一.zip", "circles": ["甲社", "乙社"]},
+        {"name": "一", "path": "D:/lib/一.zip", "circles": ["甲社", "乙社"]},
+    ], None)]
+    refs = coop._coop_refs(raw)
+    assert len(refs["甲社"]) == 1
+
+
+# ---------------- 画师子目录：名字清洗不能把画师名清洗没了 ----------------
+
+def test_archive_subdir_falls_back_when_sanitize_empties_author():
+    """画师名整串是 Windows 非法字符（`??`）时，清洗结果为空 → 必须回退用原名。
+
+    回退失效会生成 `,画师B` 这种子目录：画师 A 在目录名里凭空消失，且以逗号开头的
+    目录在资源管理器里排在最前，用户根本认不出这是谁和谁的合作。
+    """
+    with app.app.app_context():
+        got = coop._archive_subdir("社团A", "[社团A (??, 画师B)] 标题.zip")
+    assert got == "??,画师B", got
+
+    with app.app.app_context():
+        rev = coop._archive_subdir("社团A", "[社团A (画师B, ??)] 标题.zip")
+    assert rev == got, "署名顺序不该改变目录名（否则同一对画师会劈成两个目录）"

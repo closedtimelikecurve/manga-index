@@ -18,7 +18,6 @@ meta_store.py —— Index 3.0 元数据层（SQLite 唯一事实源）
 绝不写穿真实 _app/meta.db（与 config.json 同一纪律）。
 """
 import json
-import logging
 import os
 import re
 import sqlite3
@@ -45,6 +44,8 @@ CREATE TABLE IF NOT EXISTS works(
   path TEXT UNIQUE, size INTEGER, mtime INTEGER, pages INTEGER, kind TEXT,
   circle TEXT, bare TEXT,
   added_at INTEGER DEFAULT 0,       -- 首次入库时间（回填自文件 mtime/社团入库时间）
+  added_src TEXT,                   -- added_at 的来源：first_seen=扫描时盖章（有独立见证）/
+                                    -- backfill=抄自文件 mtime（只说明内容生成时间）/ NULL=未知
   seen_at INTEGER DEFAULT 0,        -- mark-seen 的按作品基准
   sha1 TEXT);                       -- 内容哈希（惰性计算：收件箱/导入去重时才哈希并缓存）
 CREATE TABLE IF NOT EXISTS work_authors(
@@ -67,16 +68,26 @@ CREATE TABLE IF NOT EXISTS artist_circles(
 CREATE TABLE IF NOT EXISTS circles(
   name TEXT PRIMARY KEY, dissolved INTEGER DEFAULT 0,
   created_at INTEGER DEFAULT 0, renamed_from TEXT);
+-- 入库事件表（2026-11-12）。「最近入库」此前是一本**有状态的账**：
+-- library_index.json 里 {社团: {n: 作品数, at: 时间}}，只在"作品数上涨"时推进 at。
+-- 那本账会被删除/改名/整库重建带偏，且与事实（works.added_at）越漂越远
+-- （实测 5 个社团落后 25~47 天）。现在改成**事件表**：每部作品首次落地时留一条
+-- 事件，社团的「最近入库」= MAX(at)，纯派生值——没有状态可以漂。
+-- 事件**一旦写入就不删**：作品被删掉不该让社团沉下去（用户明确要求）。
+CREATE TABLE IF NOT EXISTS arrivals(
+  circle TEXT NOT NULL,             -- 真实归档目录名（works.group_name 口径）
+  work TEXT NOT NULL,               -- 作品 key（"社团/作品名"）
+  at INTEGER NOT NULL,              -- 入库时刻（秒）
+  src TEXT,                         -- first_seen=扫描盖章 / backfill=抄自文件 mtime
+  PRIMARY KEY(circle, work));
+CREATE INDEX IF NOT EXISTS idx_arrivals_circle_at ON arrivals(circle, at);
 CREATE TABLE IF NOT EXISTS reading(
   key TEXT PRIMARY KEY, last_page INTEGER DEFAULT 0,
   finished INTEGER DEFAULT 0, last_read_at INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS ratings(
   key TEXT PRIMARY KEY, score INTEGER DEFAULT 0, favorite INTEGER DEFAULT 0);
-CREATE TABLE IF NOT EXISTS collections(
-  id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE,
-  created_at INTEGER DEFAULT 0);
-CREATE TABLE IF NOT EXISTS collection_items(
-  cid INTEGER, key TEXT, added_at INTEGER DEFAULT 0, PRIMARY KEY(cid, key));
+CREATE TABLE IF NOT EXISTS favorites(
+  kind TEXT, key TEXT, at INTEGER DEFAULT 0, PRIMARY KEY(kind, key));
 CREATE VIRTUAL TABLE IF NOT EXISTS works_fts USING fts5(
   key UNINDEXED, title, authors, tags, circle, tokenize='trigram');
 CREATE TABLE IF NOT EXISTS snapshots(
@@ -104,13 +115,22 @@ def close():
     global _CONN, _OPEN_PATH
     with _LOCK:
         if _CONN is not None:
-            try:
-                _CONN.close()
-            except Exception:
-                pass
+            _close_quietly(_CONN)
         _CONN = None
         _OPEN_PATH = None
         _invalidate()
+
+
+def _close_quietly(conn):
+    """关掉一条连接；关不掉无副作用（不掩盖调用方本来要抛/要返回的错误）。
+
+    窄异常 `sqlite3.Error`：只有数据库句柄本身的状态问题才可能在这里抛出，
+    文件句柄已随事务结束释放，不需要再兜。
+    """
+    try:
+        conn.close()
+    except sqlite3.Error:
+        pass
 
 
 def _invalidate():
@@ -118,8 +138,8 @@ def _invalidate():
     _C_ALIASES = None
     _C_ARTIST = None
     _C_DISSOLVED = None
-    _C_CIRCLE_ALIASES = None       # 3.6.11 社团别名
-    _C_ORIGINAL_ALIASES = None     # 3.6.19 原作别名
+    _C_CIRCLE_ALIASES = None       # 社团别名
+    _C_ORIGINAL_ALIASES = None     # 原作别名
 
 
 _C_ALIASES = None
@@ -127,6 +147,20 @@ _C_ARTIST = None
 _C_DISSOLVED = None
 _C_CIRCLE_ALIASES = None
 _C_ORIGINAL_ALIASES = None
+
+
+def _migrate_legacy_favorites(c):
+    """一次性迁移（3.7.133 喜爱功能升级）：收藏概念全面由喜爱取代——
+    旧收藏夹内容与 ratings.favorite 的作品 → favorites(kind='work')；
+    迁移完删掉 collections/collection_items 两张表（ratings.favorite 列保留不动，仅弃用）。
+    幂等：表不存在（新库/已迁移）即跳过。"""
+    has = c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='collections'").fetchone()
+    if has:
+        c.execute("INSERT OR IGNORE INTO favorites(kind, key, at)"
+                  " SELECT 'work', ci.key, ci.added_at FROM collection_items ci")
+        c.execute("DROP TABLE collection_items")
+        c.execute("DROP TABLE collections")
+        c.commit()
 
 
 def _connect():
@@ -137,20 +171,22 @@ def _connect():
         if _CONN is not None and _OPEN_PATH == path:
             return _CONN
         if _CONN is not None:
-            try:
-                _CONN.close()
-            except Exception:
-                pass
+            _close_quietly(_CONN)          # 切库/重开时关旧连接，关不掉无副作用
             _CONN = None
         d = os.path.dirname(path)
         if d:
             os.makedirs(d, exist_ok=True)
         c = sqlite3.connect(path, check_same_thread=False)
-        c.execute("PRAGMA journal_mode=WAL")
-        c.execute("PRAGMA synchronous=NORMAL")
-        c.executescript(_SCHEMA)
-        _ensure_columns(c)
-        c.commit()
+        try:
+            c.execute("PRAGMA journal_mode=WAL")
+            c.execute("PRAGMA synchronous=NORMAL")
+            c.executescript(_SCHEMA)
+            _ensure_columns(c)
+            _migrate_legacy_favorites(c)
+            c.commit()
+        except Exception:
+            _close_quietly(c)              # 建连失败别留半成品连接，原异常照常抛出
+            raise
         _CONN = c
         _OPEN_PATH = path
         _invalidate()
@@ -168,7 +204,7 @@ def _migrate_config_once(c):
 
 
 # ---------------------------------------------------------------
-# 扫描同步（双轨核心）：已迁至 services/db_sync.py（3.6.77）
+# 扫描同步（双轨核心）：已迁至 services/db_sync.py
 # meta.sync_scan() 经 __getattr__ 惰性转发；_fts_rebuild 留在这里（改名/合并/解散也要用）
 # ---------------------------------------------------------------
 def _in_chunks(seq, n=400):
@@ -276,7 +312,8 @@ def stats_overview():
         total, pages = c.execute("SELECT COUNT(*), IFNULL(SUM(pages),0) FROM works").fetchone()
         finished = c.execute("SELECT COUNT(*) FROM reading WHERE finished=1").fetchone()[0]
         started = c.execute("SELECT COUNT(*) FROM reading WHERE last_read_at>0").fetchone()[0]
-        favorites = c.execute("SELECT COUNT(*) FROM ratings WHERE favorite=1").fetchone()[0]
+        favorites = (c.execute("SELECT COUNT(*) FROM favorites").fetchone()[0]
+                     + c.execute("SELECT COUNT(*) FROM follows").fetchone()[0])
         rated = c.execute("SELECT COUNT(*) FROM ratings WHERE score>0").fetchone()[0]
         circles_n = c.execute("SELECT COUNT(*) FROM circles WHERE dissolved=0").fetchone()[0]
         by_day = [{"day": r[0], "count": r[1]} for r in c.execute(
@@ -307,9 +344,6 @@ def work_meta(key):
         rating = c.execute("SELECT score, favorite FROM ratings WHERE key=?", (key,)).fetchone()
         reading = c.execute("SELECT last_page, finished, last_read_at FROM reading WHERE key=?",
                             (key,)).fetchone()
-        cols = [{"id": r[0], "name": r[1]} for r in c.execute(
-            "SELECT ci.cid, cl.name FROM collection_items ci JOIN collections cl ON cl.id=ci.cid"
-            " WHERE ci.key=? ORDER BY cl.name", (key,))]
         return {"key": w[0], "group": w[1], "work": w[2], "path": w[3], "size": w[4],
                 "mtime": w[5], "pages": w[6], "kind": w[7], "circle": w[8], "bare": w[9],
                 "added_at": w[10], "authors": authors, "tags": tags,
@@ -317,74 +351,7 @@ def work_meta(key):
                            "favorite": bool(rating[1]) if rating else False},
                 "reading": {"last_page": reading[0] if reading else 0,
                             "finished": bool(reading[1]) if reading else False,
-                            "last_read_at": reading[2] if reading else 0},
-                "collections": cols}
-
-
-# ---------------- 收藏集 ----------------
-def collections_list():
-    with _LOCK:
-        c = _connect()
-        return [{"id": r[0], "name": r[1], "count": r[2]} for r in c.execute(
-            "SELECT cl.id, cl.name, (SELECT COUNT(*) FROM collection_items ci WHERE ci.cid=cl.id)"
-            " FROM collections cl ORDER BY cl.id")]
-
-
-def collection_create(name):
-    with _LOCK:
-        c = _connect()
-        cur = c.execute("INSERT INTO collections(name, created_at) VALUES(?,?)",
-                        (name, int(time.time())))
-        c.commit()
-        return cur.lastrowid
-
-
-def collection_rename(cid, name):
-    with _LOCK:
-        c = _connect()
-        cur = c.execute("UPDATE collections SET name=? WHERE id=?", (name, cid))
-        c.commit()
-        return cur.rowcount > 0
-
-
-def collection_delete(cid):
-    with _LOCK:
-        c = _connect()
-        c.execute("DELETE FROM collection_items WHERE cid=?", (cid,))
-        cur = c.execute("DELETE FROM collections WHERE id=?", (cid,))
-        c.commit()
-        return cur.rowcount > 0
-
-
-def collection_add(cid, key):
-    with _LOCK:
-        c = _connect()
-        c.execute("INSERT OR IGNORE INTO collection_items(cid, key, added_at) VALUES(?,?,?)",
-                  (cid, key, int(time.time())))
-        c.commit()
-
-
-def collection_remove(cid, key):
-    with _LOCK:
-        c = _connect()
-        cur = c.execute("DELETE FROM collection_items WHERE cid=? AND key=?", (cid, key))
-        c.commit()
-        return cur.rowcount > 0
-
-
-def collection_get(cid):
-    with _LOCK:
-        c = _connect()
-        row = c.execute("SELECT id, name FROM collections WHERE id=?", (cid,)).fetchone()
-        if not row:
-            return None
-        items = []
-        for r in c.execute("SELECT ci.key, ci.added_at, w.group_name, w.name, w.pages, w.kind"
-                           " FROM collection_items ci LEFT JOIN works w ON w.key=ci.key"
-                           " WHERE ci.cid=? ORDER BY ci.added_at DESC, ci.rowid DESC", (cid,)):
-            items.append({"key": r[0], "added_at": r[1], "group": r[2], "work": r[3],
-                          "pages": r[4], "kind": r[5], "missing": r[2] is None})
-        return {"id": row[0], "name": row[1], "items": items}
+                            "last_read_at": reading[2] if reading else 0}}
 
 
 def _kv_get(c, k):
@@ -397,18 +364,60 @@ def _kv_set(c, k, v):
 
 
 def _ensure_columns(c):
-    """既有 meta.db 的列迁移（CREATE TABLE IF NOT EXISTS 不会补旧表的列）。"""
-    try:
-        cols = {r[1] for r in c.execute("PRAGMA table_info(works)")}
-        if "sha1" not in cols:
-            c.execute("ALTER TABLE works ADD COLUMN sha1 TEXT")
-            c.commit()
-    except Exception:
-        pass
+    """既有 meta.db 的列迁移（实现在 services/db_bootstrap；补不上列会抛出）。"""
+    from services.db_bootstrap import ensure_columns
+    return ensure_columns(c)
 
 
 # ---------------------------------------------------------------
-# 收件箱（M3 提案式入库）：已迁至 services/inbox_db.py（3.6.77）
+# 入库事件表（arrivals）：社团「最近入库」的唯一依据
+# ---------------------------------------------------------------
+def arrival_note_c(c, circle, work, at, src="first_seen"):
+    """（**事务内**用，不提交）记一条入库事件。同一 (社团, 作品) 只留**最早**的那次。"""
+    if not circle or not work or int(at or 0) <= 0:
+        return False
+    c.execute("INSERT INTO arrivals(circle, work, at, src) VALUES(?,?,?,?)"
+              " ON CONFLICT(circle, work) DO UPDATE SET at=MIN(arrivals.at, excluded.at)",
+              (str(circle), str(work), int(at), str(src or "first_seen")))
+    return True
+
+
+def arrival_note(circle, work, at, src="first_seen"):
+    """记一条入库事件（自带锁与提交）。幂等，重复记同一个 (社团, 作品) 不会前进。"""
+    with _LOCK:
+        c = _connect()
+        ok = arrival_note_c(c, circle, work, at, src)
+        c.commit()
+        return ok
+
+
+def arrival_last(circle):
+    """某社团的「最近入库」= 事件表里的 MAX(at)。返回 `{"at": 秒, "src": 来源}`。
+
+    取 MAX(at) 那一行的 `src`：`backfill` 意味着这个时间只是抄来的文件 mtime，
+    调用方还要考虑用"分区首次登记时间"兜底（见 services/group_order._arrival_seed）。
+    没有任何事件时返回 `at=0`。
+    """
+    if not circle:
+        return {"at": 0, "src": "backfill"}
+    with _LOCK:
+        c = _connect()
+        row = c.execute("SELECT at, src FROM arrivals WHERE circle=?"
+                        " ORDER BY at DESC LIMIT 1", (str(circle),)).fetchone()
+    if not row:
+        return {"at": 0, "src": "backfill"}
+    return {"at": int(row[0] or 0), "src": str(row[1] or "backfill")}
+
+
+def arrivals_count():
+    """事件总条数（体检脚本用：正常应 ≥ 作品数，多出来的是"已删除作品"的历史事件）。"""
+    with _LOCK:
+        c = _connect()
+        return int(c.execute("SELECT COUNT(*) FROM arrivals").fetchone()[0])
+
+
+# ---------------------------------------------------------------
+# 收件箱（M3 提案式入库）：已迁至 services/inbox_db.py
 # meta.inbox_* 经 __getattr__ 惰性转发；连接仍由本模块 _connect() 提供
 # ---------------------------------------------------------------
 
@@ -431,42 +440,46 @@ def works_keys_added_since(ts):
 
 
 # ---------------------------------------------------------------
-# 检索簇（3.6.76 拆至 services/search.py）
+# 检索簇（拆至 services/search.py）
 # ---------------------------------------------------------------
 _LAZY_MODULES = {
-    # 检索簇（3.6.76）
-    # 入库时间读取（3.6.151：文件顶到 400 行预算，搬去 services/meta_arrival.py）
+    # 检索簇
+    # 入库时间读取（文件顶到 400 行预算，搬去 services/meta_arrival.py）
     "works_added_at": "services.meta_arrival",
     "group_last_added": "services.meta_arrival",
     "group_seed": "services.meta_arrival",
+    "library_baseline": "services.meta_arrival",
+    "born_batch_size": "services.meta_arrival",
     "author_work_count": "services.meta_arrival",
     "search2": "services.search",
     "_fw_variant": "services.search",
-    # 扫描落库流水线（3.6.77）
+    # 扫描落库流水线
     "sync_scan": "services.db_sync",
     "_scan_collect": "services.db_sync",
     "_scan_sync_works": "services.db_sync",
     "_scan_sync_derived": "services.db_sync",
     "_scan_prune": "services.db_sync",
     "_scan_fts": "services.db_sync",
-    # 收件箱 / 内容哈希簇（3.6.77）
+    # 收件箱 / 内容哈希簇
     "inbox_upsert": "services.inbox_db",
     "inbox_list": "services.inbox_db",
     "inbox_get": "services.inbox_db",
     "inbox_set_state": "services.inbox_db",
     "inbox_reset_state": "services.inbox_db",
     "inbox_delete": "services.inbox_db",
+    "inbox_rebind": "services.inbox_db",
+    "inbox_update_proposal": "services.inbox_db",
     "inbox_find_sha1": "services.inbox_db",
     "works_by_size": "services.inbox_db",
     "work_sha1_set": "services.inbox_db",
     "work_register_sha1": "services.inbox_db",
-    # 备份时间机器 / 全量导出（3.6.84）
+    # 备份时间机器 / 全量导出
     "snapshot": "services.meta_backup",
     "_retention": "services.meta_backup",
     "backup_list": "services.meta_backup",
     "backup_restore": "services.meta_backup",
     "export_json": "services.meta_backup",
-    # 原作分区读取与手动维护（3.6.84）
+    # 原作分区读取与手动维护
     "originals_all": "services.meta_originals",
     "_original_zone_rows": "services.meta_originals",
     "_zone_stats": "services.meta_originals",
@@ -476,18 +489,19 @@ _LAZY_MODULES = {
     "resolve_work_key": "services.meta_originals",
     "originals_add": "services.meta_originals",
     "originals_remove": "services.meta_originals",
+    "originals_drop_works": "services.meta_originals",
     "work_tags_rename": "services.meta_originals",
     "originals_stale_names": "services.meta_originals",
     "original_tags_all": "services.meta_originals",
     "originals_merge": "services.meta_originals",
-    # 画师/社团别名、关注清单与 key 迁移（3.6.84）
+    # 画师/社团别名、关注清单与 key 迁移
     "rename_work_key": "services.meta_artist",
     "merge_circles": "services.meta_artist",
     "_rename_key_prefix": "services.meta_artist",
     "rename_circle": "services.meta_artist",
     "dissolve_circle": "services.meta_artist",
     "forget_work": "services.meta_artist",
-    "originals_of": "services.meta_artist",   # 3.7.51：卡片/续读/画师页显示原作标签
+    "originals_of": "services.meta_artist",   # 卡片/续读/画师页显示原作标签
     "author_aliases": "services.meta_artist",
     "circle_aliases": "services.meta_artist",
     "original_aliases": "services.meta_artist",
@@ -498,6 +512,12 @@ _LAZY_MODULES = {
     "learn_artist_circle": "services.meta_artist",
     "dissolved_circles": "services.meta_artist",
     "follows_list": "services.meta_artist",
+    # 喜爱（3.7.133 四层级：作品/社团/画师/同人；画师内部仍落 follows）
+    "fav_keys": "services.meta_favorites",
+    "fav_all_keys": "services.meta_favorites",
+    "fav_set": "services.meta_favorites",
+    "fav_count_all": "services.meta_favorites",
+    "fav_list": "services.meta_favorites",
     "follow_add": "services.meta_artist",
     "follow_remove": "services.meta_artist",
     "follow_touch": "services.meta_artist",

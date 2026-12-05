@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""services/crawl_fetch.py —— 爬取任务的第二阶段「集中爬取」（3.7.58）。
+"""services/crawl_fetch.py —— 爬取任务的第二阶段「集中爬取」。
 
 锁定阶段已经给出"要下哪一部"（站点 id + 标题），这里只负责把文件拉进收件箱：
   * wnacg / JM 索引 / N站索引 → 落 wnacg 转载（直链 + 断点续传 + 字节回调）；
@@ -8,7 +8,7 @@
 
   下载完成后**只落收件箱**（与原来一致）：由用户在收件箱确认入库，
   分区分拣、改名、原作标签都走既有的提案流程。
-  外接下载器（ext，3.6.155）同样只落收件箱：暂存产物打 zip，由用户确认入库。
+  外接下载器（ext，）同样只落收件箱：暂存产物打 zip，由用户确认入库。
 """
 import os
 import re
@@ -21,7 +21,7 @@ import zipfile
 
 import common
 
-from common import crawl_log as _clog    # 3.6.156：services 层零 crawlers 顶层依赖
+from common import crawl_log as _clog    # services 层零 crawlers 顶层依赖
 
 
 def inbox_dir():
@@ -46,7 +46,7 @@ def dl_wnacg(it, ctx, rt=None, on_progress=None):
 
 def dl_jmdl(it, ctx, rt=None, on_progress=None):
     """JM 直连：整本下载（jmcomic 自带 5 次重试与多域名轮换）。
-    3.6.113：on_progress 透传（after_image 粒度字节进度）。"""
+    on_progress 透传（after_image 粒度字节进度）。"""
     import importlib
     JD = importlib.import_module("crawlers.crawl_jm_direct")
     if ctx.client is None:
@@ -98,7 +98,7 @@ DOWNLOADERS = {"wnacg": dl_wnacg, "jm": dl_wnacg, "nh": dl_wnacg,
 
 
 # ---------------------------------------------------------------
-# 3.6.155 外接下载器（ext）：通用命令模板 → 子进程 → zip 落收件箱
+# 外接下载器（ext）：通用命令模板 → 子进程 → zip 落收件箱
 # ---------------------------------------------------------------
 def ext_tools():
     """config.json 的 ext_downloaders 工具表（load_config 已做形状校验，这里只兜底）。"""
@@ -276,5 +276,5 @@ def dl_ext(it, ctx, rt=None, on_progress=None):
     return _ext_collect(stage, entry)
 
 
-# 3.6.155：外接下载器注册（dl_ext 定义在上方，模块末尾统一挂进分派表）
+# 外接下载器注册（dl_ext 定义在上方，模块末尾统一挂进分派表）
 DOWNLOADERS["ext"] = dl_ext

@@ -85,10 +85,20 @@ internal fun probeSiteLabel(site: String): String =
     probeSites().firstOrNull { it.first == probeSiteOk(site) }?.second ?: "wnacg"
 
 /** 探针页状态（沿用 `AliasPanel` 的做法：普通类 + mutableStateOf，composable 只做接线）。 */
-internal class ProbeState(kind: String, term: String, site: String = "wnacg") {
+internal class ProbeState(kind: String, term: String, site: String = "wnacg",
+                          rgInit: String = "", rwInit: String = "") {
     var kind by mutableStateOf(if (kind in probeKinds().map { it.first }) kind else "author")
     var term by mutableStateOf(term)
     var site by mutableStateOf(probeSiteOk(site))
+    // 3.9.1 换源替换：目标非空即替换模式（外部库作品带进来的）——单选、按钮改「下载并替换」。
+    val rg: String = rgInit
+    val rw: String = rwInit
+    var targetInfo by mutableStateOf("")     // 当前包：1280×1807 · 50 页 · 48.4 MB
+    var termLoaded by mutableStateOf(false)  // 日文裸标题只补一次，不覆盖用户改过的词条
+    var replaceMsg by mutableStateOf("")     // 替换阶段文案（启动→下载→校验→替换）
+    var replaceJob by mutableStateOf<ApiExtLib.Refetch?>(null)   // 3.9.3 任务看板数据
+    // 3.9.13：换完了（名字可能已经变了）——旧名字再发一次替换只会 404，按钮要停手
+    var replaceDone by mutableStateOf(false)
     var works by mutableStateOf<List<ProbeWork>?>(null)
     var sel by mutableStateOf<Set<Int>>(emptySet())
     var info by mutableStateOf("")
@@ -103,6 +113,11 @@ internal class ProbeState(kind: String, term: String, site: String = "wnacg") {
     var sawRunning by mutableStateOf(false)
 
     fun toggle(aid: Int) {
+        // 3.9.1 换源只能选一部：选中新的自动取消旧的，再点同一部 = 取消
+        if (rg.isNotEmpty()) {
+            sel = if (aid in sel) emptySet() else setOf(aid)
+            return
+        }
         sel = if (aid in sel) sel - aid else sel + aid
     }
 
@@ -123,75 +138,81 @@ internal class ProbeState(kind: String, term: String, site: String = "wnacg") {
 
 @Composable
 fun ProbeScreen(app: AppState, kindInit: String, termInit: String,
-                siteInit: String = "wnacg", onBack: () -> Unit) {
+                siteInit: String = "wnacg", rgInit: String = "", rwInit: String = "",
+                monitorOnly: Boolean = false,
+                onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     // 3.7.63：按入口参数做键。Compose 复用同一组合位置，从社团 A 的入口进、再
     // 从社团 B 的入口进时，不重建状态就会沿用 A 的词条与搜索结果。
-    val ps = remember(kindInit, termInit, siteInit) { ProbeState(kindInit, termInit, siteInit) }
+    val ps = remember(kindInit, termInit, siteInit, rgInit, rwInit) {
+        ProbeState(kindInit, termInit, siteInit, rgInit, rwInit)
+    }
     // 3.7.70：已结束的任务只有"本次进页面后亲眼见过它运行"才保留（与清单爬虫对齐）
     val rawJob = app.probeWatch.job
     val job = rawJob?.takeIf { it.running || ps.sawRunning }
     LaunchedEffect(rawJob?.running) { if (rawJob?.running == true) ps.sawRunning = true }
     BackHandlerOn(onBack)
+    var replacing by remember { mutableStateOf(false) }   // 3.9.1 换源任务进行中
     // 3.7.57：不再进入页面就自动搜索（用户要求必须点搜索）；只负责拉一次任务快照。
     LaunchedEffect(Unit) {
         refreshBuiltinKinds()                      // 3.7.109：公开版站点 chip 收窄
         ps.site = probeSiteOk(ps.site)             // 默认站点回退到第一个可用站
         app.probeWatch.tick(app)
+        // 3.9.14：从工具栏下载图标跳进来的——那个已结束的任务正是用户要看的，
+        // 别按"我没见它跑过"就把它藏掉（那会让页面看起来空无一物）
+        if (DownloadHub.consumeJump() && app.probeWatch.job != null) ps.sawRunning = true
+        probeReplaceInit(scope, ps)                // 换源模式：补日文裸标题与当前包规格
+        probeReplaceResume(ps) { replacing = it }  // 换源任务还在跑/刚跑完：接上看板
     }
-    Column(Modifier.fillMaxSize()) {
-        TopBar("⛏ " + AppI18n.s("搜索下载器"), onBack)
-        ProbeHead(ps, job?.running == true) { probeSearch(scope, ps) }
-        ProbeList(ps, scope, job, app)
-        ProbeBottomBar(ps, app, job?.running == true, scope)
-    }
+    ProbeReplaceHost(ps, scope, replacing, onActive = { replacing = it },
+        // 3.9.13：**不再替换完就 onBack()**（用户报障"替换成功后直接强制退出界面"）。
+        // 结果留在看板上，返回由用户自己点（顶栏 / 横幅里的「返回外部库」）。
+        onSuccess = { msg ->
+            toast(ctx, msg.ifEmpty { AppI18n.s("已重新获取") })
+            // 3.9.14：主库作品换源成功会**改名**（用户选了"采用新源文件名"）并换包，
+            // 首页/社团页上的名字、页数、封面都得立刻跟上——否则用户退回去还看到旧名字。
+            // 外部库入口进来时 rg/rw 指向外部库，多刷一次首页无害（服务端只是重扫索引）。
+            app.invalidateHome(); app.invalidateAllCircles(); app.screenReload++
+        },
+        onFail = { msg -> toast(ctx, msg.ifEmpty { AppI18n.s("重新获取失败") }) })
+    ProbeBody(ps, app, scope, job, replacing, monitorOnly,
+        onReplacing = { replacing = it }, onBack = onBack)
 }
 
-/** 站点 chips + 词条输入 + 搜索按钮（3.7.57：搜索必须点按，切换站点不自动搜）。 */
+/** 页面主体。单列出来只为把 [ProbeScreen] 收进函数行预算（纪律 F002）。 */
 @Composable
-private fun ProbeHead(s: ProbeState, running: Boolean, onSearch: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        probeSites().forEach { (k, label) ->
-            val on = s.site == k
-            Text(label, color = if (on) TXT else MUTED, fontSize = 12.sp, maxLines = 1,
-                modifier = Modifier.clip(RoundedCornerShape(999.dp))
-                    .background(if (on) ACCENT.copy(alpha = 0x33 / 255f) else CARD_BG2)
-                    .border(1.dp, if (on) ACCENT else Color(0x24FFFFFF), RoundedCornerShape(999.dp))
-                    .clickable {
-                        if (s.site != k) {
-                            s.site = k
-                            s.works = null; s.sel = emptySet(); s.info = ""; s.err = ""
-                            s.hasMore = false; s.nextStart = 2
-                        }
-                    }
-                    .padding(horizontal = 10.dp, vertical = 6.dp))
+private fun ProbeBody(ps: ProbeState, app: AppState, scope: CoroutineScope, job: ProbeJob?,
+                      replacing: Boolean, monitorOnly: Boolean,
+                      onReplacing: (Boolean) -> Unit, onBack: () -> Unit) {
+    val busy = job?.running == true || replacing || ps.replaceDone
+    Column(Modifier.fillMaxSize()) {
+        TopBar(probeTitle(ps), onBack)
+        // 换源横幅（含看板）与搜索栏是两件事：看板在监控模式也要有，搜索栏不要
+        if (ps.rg.isNotEmpty()) ProbeReplaceBanner(ps, onBack)
+        if (!monitorOnly) {
+            ProbeHead(ps, job?.running == true || replacing) { probeSearch(scope, ps) }
+        }
+        ProbeList(ps, scope, job, app, monitorOnly)
+        // 监控模式没有"搜/换"的动作，底栏一并收掉
+        if (!monitorOnly) {
+            ProbeBottomBar(ps, app, busy, scope) {
+                onReplacing(true)
+                probeReplaceStart(scope, ps)
+            }
         }
     }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        OutlinedTextField(s.term, { s.term = it }, label = { Text(AppI18n.sf("在 %1 站内搜索", probeSiteLabel(s.site))) },
-            singleLine = true, colors = appFieldColors(), modifier = Modifier.weight(1f))
-        Spacer(Modifier.width(8.dp))
-        Text(if (s.busy) AppI18n.s("搜索中…") else if (running) AppI18n.s("获取中…") else AppI18n.s("搜索"),
-            color = if (running) MUTED else ACCENT, fontSize = 13.sp,
-            modifier = Modifier.clip(RoundedCornerShape(999.dp))
-                .background(ACCENT.copy(alpha = 0x22 / 255f)).border(1.dp, ACCENT, RoundedCornerShape(999.dp))
-                .clickable(enabled = !s.busy && !running) { onSearch() }
-                .padding(horizontal = 14.dp, vertical = 8.dp))
-    }
-    if (s.info.isNotEmpty()) {
-        Text(s.info, color = MUTED, fontSize = 11.sp, modifier = Modifier.padding(12.dp, 0.dp, 12.dp, 6.dp))
-    }
-    if (s.err.isNotEmpty()) {
-        Text(s.err, color = ERR, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp))
-    }
 }
 
-/** 结果卡片列表 + 任务进度（3.7.54；3.7.56 进度改读全局看护，离开页面也不丢）。 */
+private fun probeTitle(s: ProbeState): String =
+    if (s.rg.isNotEmpty()) "🔄 " + AppI18n.s("换源替换") else "⛏ " + AppI18n.s("搜索下载器")
+
+/** 结果卡片列表 + 任务进度（3.7.54；3.7.56 进度改读全局看护，离开页面也不丢）。
+ *  `monitorOnly` = 从下载图标进来的纯监控页：只有看板，没有"输入词条后搜索"的引导。 */
 @Composable
 private fun ColumnScope.ProbeList(s: ProbeState, scope: CoroutineScope,
-                                  job: ProbeJob?, app: AppState) {
+                                  job: ProbeJob?, app: AppState,
+                                  monitorOnly: Boolean = false) {
     val works = s.works
     val running = job?.running == true
     LazyColumn(Modifier.fillMaxWidth().weight(1f),
@@ -201,8 +222,8 @@ private fun ColumnScope.ProbeList(s: ProbeState, scope: CoroutineScope,
         if (job != null) {
             item { ProbeJobBox(job) { app.cancelProbePick() } }
         }
-        if (works == null && !s.busy) {
-            item { ProbeEmptyHint() }
+        if (works == null && !s.busy && !monitorOnly) {
+            item { ProbeEmptyHint(s.rg.isNotEmpty()) }
         }
         items(works ?: emptyList(), key = { it.aid }) { w ->
             ProbeCard(w, w.aid in s.sel) { s.toggle(w.aid) }
@@ -231,10 +252,15 @@ private fun ProbeMoreRow(s: ProbeState, scope: CoroutineScope) {
 }
 
 @Composable
-private fun ProbeEmptyHint() {
+private fun ProbeEmptyHint(replace: Boolean = false) {
+    // 文案分两套字面量（不拼 if 进 s() 的实参）：i18n 覆盖率收集器只认字面量首参
+    val hint = if (replace) {
+        AppI18n.s("输入词条后点「搜索」；命中后勾选一部更清晰的源，点「下载并替换」即可换掉原包。")
+    } else {
+        AppI18n.s("输入词条后点「搜索」才会查询\n命中后勾选要爬的作品，下载完会自动入库并归到对应分区")
+    }
     Box(Modifier.fillMaxWidth().padding(top = 60.dp), contentAlignment = Alignment.Center) {
-        Text(AppI18n.s("输入词条后点「搜索」才会查询\n命中后勾选要爬的作品，下载完会自动入库并归到对应分区"),
-            color = MUTED, fontSize = 12.sp, lineHeight = 18.sp)
+        Text(hint, color = MUTED, fontSize = 12.sp, lineHeight = 18.sp)
     }
 }
 
@@ -249,8 +275,10 @@ private fun ProbeCard(w: ProbeWork, checked: Boolean, onToggle: () -> Unit) {
         Checkbox(checked, { onToggle() }, colors = CheckboxDefaults.colors(checkedColor = ACCENT))
         ProbeCover(w)
         Column(Modifier.weight(1f).padding(start = 4.dp)) {
+            // 3.7.114（用户 2026-11-01）：作品名**完整显示**，不许截断成省略号。
+            // 名字后半截往往是汉化组 / [DL版] / 版本号，正是"选哪一部"的依据（网页端同步改的同一件事）。
             Text(w.title.ifEmpty { "aid ${w.aid}" }, color = TXT, fontSize = 12.sp,
-                lineHeight = 17.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                lineHeight = 17.sp)
             Text((if (w.pages > 0) AppI18n.sf("%1 页 · ", w.pages) else "") + "aid ${w.aid}",
                 color = MUTED, fontSize = 10.sp, modifier = Modifier.padding(top = 4.dp))
             if (w.dupName.isNotEmpty()) {
@@ -420,31 +448,48 @@ internal fun AppProbeTicker(s: AppState) {
     }
 }
 
-/** 底部操作条：已选数量 + 全选 + 开始爬取。 */
+/** 底部操作条：已选数量 + 全选 + 开始爬取。
+ *  3.9.1：换源模式下没有「全选」（只能选一部），按钮改「下载并替换」，点击走 [onReplace]。 */
 @Composable
 private fun ProbeBottomBar(s: ProbeState, app: AppState, running: Boolean,
-                           scope: CoroutineScope) {
+                           scope: CoroutineScope, onReplace: () -> Unit = {}) {
     val n = s.sel.size
     val total = s.works?.size ?: 0
+    val rep = s.rg.isNotEmpty()
     Row(Modifier.fillMaxWidth().background(CARD_BG).padding(12.dp, 10.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Text(AppI18n.sf("已选 %1 / %2", n, total), color = MUTED, fontSize = 12.sp, modifier = Modifier.weight(1f))
-        Text(if (n > 0 && n == total) AppI18n.s("清空") else AppI18n.s("全选"), color = ACCENT, fontSize = 12.sp,
-            modifier = Modifier.clickable(enabled = total > 0) { s.selectAll(n != total) }
-                .padding(horizontal = 10.dp, vertical = 6.dp))
-        Text(if (running) AppI18n.s("获取中…") else "⛏ " + AppI18n.s("联网获取"), color = TXT, fontSize = 13.sp,
+        if (!rep) {
+            Text(if (n > 0 && n == total) AppI18n.s("清空") else AppI18n.s("全选"), color = ACCENT, fontSize = 12.sp,
+                modifier = Modifier.clickable(enabled = total > 0) { s.selectAll(n != total) }
+                    .padding(horizontal = 10.dp, vertical = 6.dp))
+        }
+        val label = probeBottomLabel(s, running, rep)
+        Text(label, color = TXT, fontSize = 13.sp,
             modifier = Modifier.clip(RoundedCornerShape(999.dp))
                 .background(if (n == 0 || running) Color(0x22FFFFFF) else ACCENT.copy(alpha = 0x33 / 255f))
                 .border(1.dp, if (n == 0 || running) Color(0x33FFFFFF) else ACCENT,
                     RoundedCornerShape(999.dp))
-                .clickable(enabled = n > 0 && !running) { probeStart(scope, app, s) }
+                .clickable(enabled = n > 0 && !running) {
+                    if (rep) onReplace() else probeStart(scope, app, s)
+                }
                 .padding(horizontal = 16.dp, vertical = 8.dp))
     }
 }
 
-/** 分区页右上角的小入口（社团 / 画师 / 原作分区 / 爬虫页共用）。 */
+/** 底栏主按钮文案。换源跑完之后按钮要停手（名字可能已经换了，旧名再发只会 404）。 */
+private fun probeBottomLabel(s: ProbeState, running: Boolean, rep: Boolean): String = when {
+    s.replaceDone && rep -> "✅ " + AppI18n.s("已完成")
+    running -> AppI18n.s("获取中…")
+    rep -> "↓ " + AppI18n.s("下载并替换")
+    else -> "⛏ " + AppI18n.s("联网获取")
+}
+
+/** 分区页右上角的小入口（社团 / 画师 / 原作分区 / 爬虫页共用）。
+ *  3.7.117：本地模式不出网，整个入口不渲染（四处调用点因此不必各自判一次）。 */
 @Composable
 fun ProbeEntryChip(onClick: () -> Unit, label: String = "⛏ " + AppI18n.s("联网获取")) {
+    if (localMode) return
     Text(label, color = ACCENT, fontSize = 11.sp, maxLines = 1,
         modifier = Modifier.clip(RoundedCornerShape(999.dp))
             .background(ACCENT.copy(alpha = 0x22 / 255f))

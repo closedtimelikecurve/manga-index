@@ -17,3 +17,11 @@ rarfile>=4.0
 # 以下为可选工具脚本依赖（不在主程序依赖内）：
 # jmcomic —— 仅 crawl_jm_ids.py（禁漫 ID 定向爬取）需要：pip install jmcomic
 # pytest  —— 运行 tests/ 回归测试：pip install pytest
+#
+# 桌面壳（desktop/app_shell.py → Index Desktop.exe）专用，服务端本身不需要：
+# pywebview + pythonnet —— 用系统 WebView2 出窗口；打包后约 12 MB
+# 注意：只装 pywebview 不带 pythonnet 会报 "You must have pythonnet installed"
+pywebview>=6.0
+pythonnet>=3.0
+# pystray —— 系统托盘图标与右键菜单（3.9.44 起；PIL 由 pillow 提供）
+pystray>=0.19

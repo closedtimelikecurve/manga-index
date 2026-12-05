@@ -28,7 +28,7 @@ import panel.paths as _paths  # noqa: E402  路径/媒体工具已抽至 panel/p
 def lib_env(tmp_path, monkeypatch):
     """隔离的文库根 + 独立索引文件（绝不触碰真实文库与真实索引）。
 
-    3.6.152 修复顺序依赖：这份夹具是**本文件自带**的（没有复用 `_originals_helpers.lib_env`），
+    修复顺序依赖：这份夹具是**本文件自带**的（没有复用 `_originals_helpers.lib_env`），
     原先只换了 root / INDEX_FILE，却没还原**词条归一的全局态**——于是本进程此前跑过的
     测试（以及真实 config.json 里用户自己的词条）会把 `社团A (画师甲)` 归一到 `社团A`，
     而 `get_library()` 在索引 hash 失效时会顺手重载一遍词条库：同一测试里的两拍就可能
@@ -65,19 +65,14 @@ def sample_lib(lib_env):
     circ = lib_env / "社团A (画师甲)"
     circ.mkdir()
     _make_zip(str(circ / "[社团A (画师甲)] 作品一 (C102).zip"), pages=5)
-    fd = circ / "作品二文件夹"
-    fd.mkdir()
-    (fd / "001.jpg").write_bytes(b"\xff\xd8 x")
-    with zipfile.ZipFile(str(fd / "extra.zip"), "w") as z:
-        z.writestr("a/01.jpg", b"\xff\xd8 y")
-        z.writestr("a/02.jpg", b"\xff\xd8 y")
+    # 3.7.124：文件夹作品已下线，夹具不再造散图目录（否则里面被打包的 zip 会被当容器扫成独立作品）
     return lib_env
 
 
 def _snapshot(lib):
     """稳定的快照形态：**按社团名排序后**再取字段。
 
-    3.6.152 修顺序依赖：同一棵树会因「括号词条 vs 目录名」产出**两个社团**
+    修顺序依赖：同一棵树会因「括号词条 vs 目录名」产出**两个社团**
     （`[社团A (画师甲)] 作品一` 归 `社团A`、无括号的 `作品二文件夹` 归目录名
     `社团A (画师甲)`），两者的「最近入库时间」只差几毫秒（新社团首见时刻取 now()）。
     原来这里按返回顺序逐字比，两次扫描只要毫秒级抖动换序就红——药不对症：
@@ -131,20 +126,6 @@ def test_archive_change_invalidates(lib_env, sample_lib, monkeypatch):
     assert counter["n"] == 1, "变动的压缩包必须重新解析"
 
 
-def test_folder_tree_change_detected(lib_env, sample_lib):
-    lib1 = app.get_library(force=True)
-    pages_before = {w["name"]: w["pages"] for g in lib1["groups"] for w in g["works"]}
-    assert pages_before["作品二文件夹"] == 3      # 1 散图 + 2 嵌套包内页
-
-    fd = sample_lib / "社团A (画师甲)" / "作品二文件夹"
-    (fd / "002.jpg").write_bytes(b"\xff\xd8 z")   # 树内新增一页
-    st = os.stat(str(fd / "extra.zip"))           # 同前：显式推后 mtime，不依赖"现在"的 tick
-    os.utime(str(fd / "extra.zip"), (st.st_atime, st.st_mtime + 10))
-    lib2 = app.get_library(force=True)
-    pages_after = {w["name"]: w["pages"] for g in lib2["groups"] for w in g["works"]}
-    assert pages_after["作品二文件夹"] == 4, "文件夹树内新增图片必须被感知"
-
-
 def test_originals_change_drops_index(lib_env, sample_lib, monkeypatch):
     app.get_library(force=True)
     counter = _count_zip_opens(monkeypatch)
@@ -172,25 +153,22 @@ def test_scan_state_progress(lib_env, sample_lib):
     assert app.state.scan_state["running"] is False
 
 
-def test_nested_archive_pages_counted_and_readable(lib_env, sample_lib):
-    """P2-7：文件夹作品的嵌套压缩包页计入 page_files 且可经 page_source 读取。"""
+def test_archive_pages_counted_and_readable(lib_env, sample_lib):
+    """压缩包页数 = page_files 长度，每一页都能经 page_source 读出。
+
+    3.7.124 起只剩压缩包作品，原先这里测的"文件夹里嵌套包的页可读"已无对象；
+    保留同一份实质覆盖：页数、页序可读性、越界返回空、kinds 与 total 形状一致。
+    """
     lib = app.get_library(force=True)
-    works = {w["name"]: w for g in lib["groups"] for w in g["works"]}
-    wf = works["作品二文件夹"]
-    wz = works["[社团A (画师甲)] 作品一 (C102)"]
-    assert wf["pages"] == len(wf["page_files"]) == 3     # 1 散图 + 2 嵌套包内页
-    assert wz["pages"] == len(wz["page_files"]) == 5
-    # 第 0 页 = 散图 → 磁盘路径；第 1/2 页 = 嵌套包内页 → bytes 可读（此前不可达）
-    k0, p0, _ = app.page_source(wf, 0)
-    assert k0 == "file" and os.path.exists(p0)
-    k1, p1, _ = app.page_source(wf, 1)
-    assert k1 == "bytes" and p1
-    k2, p2, _ = app.page_source(wf, 2)
-    assert k2 == "bytes" and p2
-    assert app.page_source(wf, 3) == (None, None, None)  # 越界
+    w = {x["name"]: x for g in lib["groups"] for x in g["works"]}["[社团A (画师甲)] 作品一 (C102)"]
+    assert w["pages"] == len(w["page_files"]) == 5
+    for n in range(5):
+        k, p, _ = app.page_source(w, n)
+        assert k == "bytes" and p, "第 %d 页读不出来" % n
+    assert app.page_source(w, 5) == (None, None, None)  # 越界
     # api_pages kinds 形状与 total 恒一致（安卓/前端契约）
-    kinds = [app.media_kind(app.page_media_name(pg)) for pg in wf["page_files"]]
-    assert len(kinds) == wf["pages"] and all(k == "image" for k in kinds)
+    kinds = [app.media_kind(app.page_media_name(pg)) for pg in w["page_files"]]
+    assert len(kinds) == w["pages"] and all(k == "image" for k in kinds)
 
 
 def test_persisted_index_survives_reload(lib_env, sample_lib, monkeypatch):
@@ -202,11 +180,11 @@ def test_persisted_index_survives_reload(lib_env, sample_lib, monkeypatch):
     lib = app.get_library(force=True)
     assert counter["n"] == 0, "重启后应从磁盘索引恢复，不重开压缩包"
     names = {w["name"] for g in lib["groups"] for w in g["works"]}
-    assert names == {"[社团A (画师甲)] 作品一 (C102)", "作品二文件夹"}
+    assert names == {"[社团A (画师甲)] 作品一 (C102)"}
 
 
 # ---------------------------------------------------------------
-# 3.6.10 回归：后台重扫跨异步边界写穿防护
+# 回归：后台重扫跨异步边界写穿防护
 # 事故原型：测试 fixture teardown 撤销 monkeypatch 后，仍在跑的后台重扫线程
 # 拿旧库的作品列表往已还原的真实 meta.db 落盘，sync_scan 的「不在本次扫描中的
 # key 全删」语义把线上 works 2263 行删到 1 行（works/work_authors/work_tags

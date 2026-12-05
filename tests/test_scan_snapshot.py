@@ -89,7 +89,7 @@ def test_scan_groups_ignores_unknown_dirs(env):
 
     程序目录名**不能写死 `_app`**：`IGNORE_DIRS` 收的是 `basename(APP_DIR)`，而 CI 上
     仓库叫 `manga-index`、检出目录就是 `manga-index`，写死会让这条只在本地绿、CI 红
-    （3.6.161 实际踩到：公开树首跑 CI 挂在这条）。
+    （实际踩到：公开树首跑 CI 挂在这条）。
     """
     app_dir_name = os.path.basename(app.APP_DIR)
     root = env["root"]

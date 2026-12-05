@@ -2,7 +2,7 @@
 """services/theme_store.py —— 主题槽位 / 图库的**纯原语**（无 Flask、无 app 依赖）。
 
 为什么单独成模块：`routes/` 只薄薄一层 HTTP（纪律 §五），而"文件名白名单、魔数判型、
-副本读写、active 记录、图库枚举"属于规则本体。3.6.121 从 `routes/theme.py` 原样搬出，
+副本读写、active 记录、图库枚举"属于规则本体。从 `routes/theme.py` 原样搬出，
 **行为零变化**（纯搬移提交，唯一验收标准是既有测试不改一行全绿）。
 
 关键约定：**本模块不持有任何全局路径**。目录/基准名一律由调用方（`routes/theme.py`）
@@ -23,19 +23,14 @@ EXT_MIME = {".jpg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}
 NAME_RE = re.compile(r"^[A-Za-z0-9_.-]+\.(?:jpg|png|webp)$")
 MAX_BYTES = 8 * 1024 * 1024
 
-# 3.6.122 内置基础图库：文件在 static/img/gallery/，注册表顺序 = 列表里永远排在最前的顺序
+# 内置基础图库：文件在 static/img/gallery/，注册表顺序 = 列表里永远排在最前的顺序
 # （固定顺序，不随 mtime 抖动）。标题即 i18n key（双端都过 t()/AppI18n.s()）。
 # 内置图**不可删除**：它们是新装用户的起点，删了图库就空了。
+# 2026-11-08 用户裁决（个人库改动）：只保留原装默认图三件套（少女撑伞图系），
+# b00 纯黑与 unsplash/手绘七张已删（历史版本 git 里可找回）。
 BUILTIN_ITEMS = (
-    ("b00_black.jpg", "纯黑"),
     ("b01_default_bg.jpg", "默认背景图"),
     ("b02_default_hero.jpg", "默认横幅"),
-    ("b03_unsplash_fjord.jpg", "峡湾"),
-    ("b04_unsplash_mist.jpg", "雾林"),
-    ("b05_unsplash_jelly.jpg", "水母"),
-    ("b06_draw_neon.jpg", "霓虹网格"),
-    ("b07_draw_jade.jpg", "翡翠涟漪"),
-    ("b08_draw_dusk.jpg", "暮色条纹"),
     ("b09_default_mobile.jpg", "默认背景图（手机）"),
 )
 _BUILTIN_NAMES = frozenset(name for name, _title in BUILTIN_ITEMS)
@@ -163,7 +158,7 @@ def list_items(dir_):
     return items
 
 
-# ---------- 3.6.122 内置图 ----------
+# ---------- 内置图 ----------
 
 def is_builtin(name):
     """是否内置图（内置图不可删除，也不接受同名用户覆盖写入之外的删除）。"""
@@ -188,14 +183,14 @@ def find_image(user_dir, builtin_dir, name):
     return path_in(user_dir, name) or path_in(builtin_dir, name)
 
 
-# ---------- 3.6.122 旧全局槽位 → 按端槽位的一次性迁移 ----------
+# ---------- 旧全局槽位 → 按端槽位的一次性迁移 ----------
 
 _MIGRATE_LOCK = threading.Lock()
 _MIGRATED = set()
 
 
 def migrate_legacy(state_dir, clients):
-    """把 3.6.121 及以前的**全局**选用（theme_active.txt + theme_bg.<ext>）复制到每个端槽位。
+    """把 及以前的**全局**选用（theme_active.txt + theme_bg.<ext>）复制到每个端槽位。
 
     * 幂等：`_MIGRATED` 按 state_dir 短路；进程重启后重跑也只补缺的端。
     * 断电安全：先把每个端的 active 与副本都写好，**最后才删旧文件**。

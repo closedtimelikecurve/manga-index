@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""panel/state.py —— 进程内唯一的可变状态持有者（3.6.49 结构重构 Stage 5）。
+"""panel/state.py —— 进程内唯一的可变状态持有者（结构重构 Stage 5）。
 
 为什么要有它：扫描/索引状态原先散落在 `app.py` 的模块级全局里（`_INDEX`/`_INDEX_LOADED`/
 `_INDEX_KEYS` …），任何函数都能 `global` 赋值、测试也只能靠"打模块属性"隔离。
@@ -33,16 +33,20 @@
 """
 # 身份归一逻辑版本：make_work 的 circle/bare 归一规则一旦变动就 bump 它，
 # 让 library_index.json 里的 works 缓存整表作废重算（否则旧 circle 会被缓存住、长期不收敛）。
-# 3.6.151：作品多了一个 size 字段（按文件大小排序用）——旧缓存没有它，必须整表重算一次。
-# 3.6.166：归并逻辑改了（孤词条回头认库内画师/社团、按主社团归区）——旧 circle 不可信。
-NORM_LOGIC_VERSION = "3.6.166"
+# 作品多了一个 size 字段（按文件大小排序用）——旧缓存没有它，必须整表重算一次。
+# 归并逻辑改了（孤词条回头认库内画师/社团、按主社团归区）——旧 circle 不可信。
+# 不是逻辑变了，是**缓存里存着脏值**。`AI Generated` 曾被学成社团（92 部），
+#   清了 DB 的 works.circle 并重扫，但当轮重扫走的是缓存命中，脏值原样留在
+#   `library_index.json` 里；面板一重启就由 sync_scan 把它写回 DB（实测 92 部全部复原）。
+#   清数据这类"一次性操作"必须连缓存一起作废，靠本版本号是最稳的那条路。
+NORM_LOGIC_VERSION = "3.6.184"
 
-# 「最近入库」时间的初始化基准版本（3.6.151 起由"档案创建时间"改为"作品文件最新 ctime"）。
+# 「最近入库」时间的初始化基准版本（由"档案创建时间"改为"作品文件最新 ctime"）。
 # 不符则清空 groups 记录，让每个社团按新基准重新初始化一次。
 # 不这么做的话，已存在的 742 条记录会一直保留旧基准（at == created_at），修了初始化也白修。
-# 3.6.166：基准改成"取 DB added_at 作下限"——旧记录是按"数量增加才推进"算的，
+# 基准改成"取 DB added_at 作下限"——旧记录是按"数量增加才推进"算的，
 # 已被卡在过期时间上（实测こけもも停 09-06 而库内最新入库是 10-22），必须整批重算。
-# 3.6.169：`added_at == 文件 mtime`（首建库回填的近似）时改用「分区首次登记时间」兜底。
+# `added_at == 文件 mtime`（首建库回填的近似）时改用「分区首次登记时间」兜底。
 # 三个 10-29 新建的分区当时卡在 10-22，排在 10-25 的 WASABI 后面（用户报障），
 # 旧记录里存的就是那个错值，不升版本就永远修不好。
 ARRIVAL_VERSION = "3.6.169"
@@ -62,6 +66,7 @@ class LibraryState:
       lib           当前库数据缓存：{"data": 扫描结果或 None, "rev": 修订号, "stale": 是否有旧数据可服务}
       scan_state    扫描进度：{"running", "done", "total"}（前端轮询显示）
       rescan        后台重扫 single-flight 标记：{"pending"}
+      reconcile     后台归位 single-flight 标记：{"pending", "running"}
       region_covers 区域封面覆盖（三角色分桶；None = 尚未从磁盘载入）
       owner_index   (group/work) → 库内键 的反查索引缓存 {"src", "map"}
       terms         待定词条印证索引（TTL 缓存）{"at", "circles", "authors", "ac", "main"}
@@ -70,7 +75,7 @@ class LibraryState:
     """
 
     __slots__ = ("index", "index_loaded", "index_keys", "originals", "norm_to_canon",
-                 "lib", "scan_state", "rescan", "region_covers", "owner_index",
+                 "lib", "scan_state", "rescan", "reconcile", "region_covers", "owner_index",
                  "terms", "known", "unfiled_paths")
 
     def __init__(self, norm_logic_version=NORM_LOGIC_VERSION):
@@ -79,7 +84,7 @@ class LibraryState:
             "originals_hash": "",
             "works": {},
             "norm_v": norm_logic_version,
-            # 3.6.151：入库时间的初始化基准版本。**必须在新建时就写上**——否则
+            # 入库时间的初始化基准版本。**必须在新建时就写上**——否则
             # "首次建索引 → 存盘 → 重启"会被判成需要迁移，每次重启都把 groups 清空重算。
             "arrival_v": ARRIVAL_VERSION,
         }
@@ -90,6 +95,7 @@ class LibraryState:
         self.lib = {"data": None, "rev": 0}
         self.scan_state = {"running": False, "done": 0, "total": 0}
         self.rescan = {"pending": False}
+        self.reconcile = {"pending": False, "running": False}
         self.region_covers = None
         self.owner_index = {"src": None, "map": {}}
         self.terms = {"at": 0.0, "circles": {}, "authors": {}, "ac": {}, "main": {}}
@@ -104,7 +110,7 @@ class LibraryState:
             "originals_hash": "",
             "works": {},
             "norm_v": norm_logic_version,
-            # 3.6.151：入库时间的初始化基准版本。**必须在新建时就写上**——否则
+            # 入库时间的初始化基准版本。**必须在新建时就写上**——否则
             # "首次建索引 → 存盘 → 重启"会被判成需要迁移，每次重启都把 groups 清空重算。
             "arrival_v": ARRIVAL_VERSION,
         }

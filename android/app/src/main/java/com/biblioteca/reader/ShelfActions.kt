@@ -11,7 +11,12 @@ import kotlinx.coroutines.withContext
      拆的只是"动作"，避免为了行数再造一层间接。
    ================================================================ */
 
-internal fun AppState.refreshShelf() { shelfEntries = LibraryStore.entries() }
+/** 书架快照重扫。3.7.117：顺带把本地阅读进度镜像给 ReadingHub —— 本地模式的作品卡角标
+ *  （已读 / 读 n）读的是这一份，不刷新的话读完退出仍显示旧页码。 */
+internal fun AppState.refreshShelf() {
+    shelfEntries = LibraryStore.entries()
+    ReadingHub.syncLocal(shelfEntries)
+}
 
 /**
  * 3.7.60：从设备找回已下载作品。

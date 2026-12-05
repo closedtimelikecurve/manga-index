@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""配对链路的 HTTPS 判定（3.6.148）。
+"""配对链路的 HTTPS 判定。
 
 背景：远程访问改由 **Tailscale serve** 终结 TLS —— tailscaled 在 443 上持有
 Let's Encrypt 证书（公共信任链，Android 系统默认认可），再把请求反代到
@@ -149,7 +149,7 @@ def test_forwarded_proto_cannot_bypass_auth(https_env):
 
 
 # ---------------------------------------------------------------
-# 配置白名单（3.6.148 顺带发现的既有缺陷）
+# 配置白名单（顺带发现的既有缺陷）
 # ---------------------------------------------------------------
 
 def test_pair_config_keys_survive_load(tmp_path, monkeypatch):

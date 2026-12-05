@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""sync_scan 的**输出快照**（3.6.76）。
+"""sync_scan 的**输出快照**。
 
 拆分 `_scan_collect` / `_scan_sync_works` / `_scan_sync_derived` 之前，先钉死
 "输入树 → DB 内容"的契约：只要这三张表的内容不变，重建结构就没有改语义。
@@ -60,9 +60,8 @@ def _build(root):
     circ = root / "社团A (画师甲)"
     circ.mkdir()
     _make_zip(circ / "[社团A (画师甲)] 作品一 (C102).zip", pages=5)
-    fd = circ / "作品二文件夹"
-    fd.mkdir()
-    (fd / "001.jpg").write_bytes(JPG)
+    # 3.7.124：作品只能是压缩包（原先这里放的是散图目录）
+    _make_zip(circ / "[社团A (画师甲)] 作品二 (C102).zip", pages=2)
     b = root / "社团B"
     b.mkdir()
     _make_zip(b / "[社团B] 作品三.zip", pages=2)
@@ -76,20 +75,21 @@ def test_scan_snapshot_shape(lib_env):
 
     assert [w[0] for w in got["works"]] == [
         "社团A (画师甲)/[社团A (画师甲)] 作品一 (C102)",
-        "社团A (画师甲)/作品二文件夹",
+        "社团A (画师甲)/[社团A (画师甲)] 作品二 (C102)",
         "社团B/[社团B] 作品三",
         "社团C/[社团C] 作品四",
     ]
     # (pages, kind, circle, bare) —— 目录名不当词条、未见证的 [词条] 只进 bare（现状契约，勿随手改）
     assert [(w[3], w[4], w[5], w[6]) for w in got["works"]] == [
         (5, "archive", "社团A", ""),
-        (1, "folder", "", ""),
+        (2, "archive", "社团A", ""),
         (2, "archive", "", "社团B"),
         (4, "archive", "", "社团C"),
     ]
     # 只有文件名里解析出画师的作品才进 work_authors；裸 [词条] 也按该词条记一位作者
     assert got["authors"] == [
         ("社团A (画师甲)/[社团A (画师甲)] 作品一 (C102)", "画师甲"),
+        ("社团A (画师甲)/[社团A (画师甲)] 作品二 (C102)", "画师甲"),
         ("社团B/[社团B] 作品三", "社团B"),
         ("社团C/[社团C] 作品四", "社团C"),
     ]

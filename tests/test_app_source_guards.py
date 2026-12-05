@@ -1,17 +1,17 @@
 # -*- coding: utf-8 -*-
-"""APP 源码结构守卫（3.7.52）。
+"""APP 源码结构守卫。
 
 这两类事故 CI 看不见、编译器也不报：**"函数、字段都还在，但没有任何调用点"**，
 以及 **"UI 上写着省略号，用户永远看不全"**。Kotlin 侧没有单测框架，
 所以这里用源码文本做最小断言，防的是"重构把接线弄丢"这一类回归。
 
-事故一：3.7.50 把 MainActivity 拆成六片时，原主 composable 里的
+事故一：把 MainActivity 拆成六片时，原主 composable 里的
 `LaunchedEffect(feedMode, feedTick)`（切到分区就拉一次 / 点重试再拉一次）没被搬走，
 `homeArtists` / `homeOriginals` 从此只有"结构变更后 invalidateRegions"这一条路会写，
 于是首页「全部画师」「原作分区」永久停在「加载中…」，重试也没用（feedTick 无人消费）。
 
-事故二：3.7.41 的别名树行高/列宽是定值，词条只能单行省略，长笔名与长原作名看不全；
-3.7.52 改为纵向全展开，登记入口也从常驻双输入框改为"点正名唤起弹窗"。
+事故二：别名树行高/列宽是定值，词条只能单行省略，长笔名与长原作名看不全；
+改为纵向全展开，登记入口也从常驻双输入框改为"点正名唤起弹窗"。
 """
 import os
 import re
@@ -76,7 +76,7 @@ def test_alias_entry_is_a_dialog_not_inline_form():
 
 
 def test_original_canon_rename_is_zone_rename():
-    """3.7.53：别名栏里"改原作正名"必须等价于"改原作区名"。
+    """别名栏里"改原作正名"必须等价于"改原作区名"。
 
     原作名不在文件名里，分区名就是 DB 里的 original 标签——只改别名表的 canon 而不动
     分区，会得到"正名变了、点进去还是旧区/空区"的分裂状态。所以必须走
@@ -97,7 +97,7 @@ def test_original_canon_rename_is_zone_rename():
 
 
 def test_crawl_domain_runs_two_phase_job_with_covers():
-    """3.7.58/3.7.59：清单爬虫的面板逐部显示封面，且与分区爬虫彻底分开。
+    """/清单爬虫的面板逐部显示封面，且与分区爬虫彻底分开。
 
     * 数据来源是 /api/crawl/job（网页与 APP 同一份快照），封面走同一套代理；
     * 清单爬虫页里**不再出现**分区爬虫的入口/任务卡（两边独立运行）；
@@ -115,7 +115,7 @@ def test_crawl_domain_runs_two_phase_job_with_covers():
 
 
 def test_crawl_chips_turn_green_while_running():
-    """3.7.59：去掉状态灯面板，改为"运行中的任务胶囊文字变绿"（双端）。"""
+    """去掉状态灯面板，改为"运行中的任务胶囊文字变绿"（双端）。"""
     from_kt = _strip_comments(_kt("FeaturesCrawl"))
     assert "runningKinds.contains(k)" in from_kt, "APP 胶囊没有按任务运行状态上色"
     assert "0xFF43C6A8" in from_kt, "APP 胶囊缺少绿色"
@@ -125,7 +125,7 @@ def test_crawl_chips_turn_green_while_running():
 
 
 def test_cache_clear_never_touches_shelf():
-    """3.7.59 严重 bug：清缓存绝不能碰本地书架。
+    """严重 bug：清缓存绝不能碰本地书架。
 
     书架在 `getExternalFilesDir(null)/library`，缓存只允许动 `cacheDir/image_cache`。
     另外：元数据损坏时旧代码会把书架索引清空（用户看到"作品全没了"），
@@ -141,27 +141,7 @@ def test_cache_clear_never_touches_shelf():
 
 
 def test_shelf_can_recover_downloads_from_disk():
-    """3.7.60：书架索引丢了也要能把作品找回来（否则就是"文件在、永远看不到"）。
-
-    事故链：旧版 library.json 解析失败 → entriesMap.clear()；之后任意一次下载/改动
-    会把**空索引**重新落盘 → JSON 变成合法的空书架，catch 分支再也不会触发。
-    所以只修"损坏时重建"不够，必须再加两件事：
-      ① 索引读成功但为空、磁盘有作品 → 自动按 works/ 重建；
-      ② 书架空态给一个「从设备找回」按钮（用户自己点也能触发）。
-    """
-    store = _strip_comments(_kt("LibraryStore"))
-    assert "fun recoverOrphans(" in store, "书架没有从磁盘找回的入口"
-    assert "if (entriesMap.isEmpty()) recoverOrphansLocked()" in store, \
-        "索引为空时没有自动重建——文件在也永远显示不出来"
-    assert "obj.optInt(\"v\") != SCHEMA" in store and "rebuildFromDiskLocked()" in store, \
-        "schema 不认识时直接 return 了，书架会空着"
-    shelf = _strip_comments(_kt("ShelfScreen"))
-    assert "onRecover" in shelf and "从设备找回已下载作品" in shelf, \
-        "书架空态没有「从设备找回」按钮"
-
-
-def test_shelf_can_recover_downloads_from_disk():
-    """3.7.60：书架索引丢了也要能把作品找回来（否则就是"文件在、永远看不到"）。
+    """书架索引丢了也要能把作品找回来（否则就是"文件在、永远看不到"）。
 
     事故链：旧版 library.json 解析失败 → entriesMap.clear()；之后任意一次下载/改动
     会把**空索引**重新落盘 → JSON 变成合法的空书架，catch 分支再也不会触发。
@@ -181,7 +161,7 @@ def test_shelf_can_recover_downloads_from_disk():
 
 
 def test_shelf_snapshot_is_filled_after_store_init():
-    """3.7.63：APP 重启后书架不能是空的（用户报障：必须点「找回」才出现）。
+    """APP 重启后书架不能是空的（用户报障：必须点「找回」才出现）。
 
     Kotlin 的属性初始化**早于** `init{}` 块：`var shelfEntries by mutableStateOf(
     LibraryStore.entries())` 会在 LibraryStore.init(ctx) 之前执行，那时索引还没加载，
@@ -198,7 +178,7 @@ def test_shelf_snapshot_is_filled_after_store_init():
 
 
 def test_screen_state_is_keyed_by_its_own_identity():
-    """3.7.63：跨页复用组合位置时，页面状态必须跟着"是哪一页"重置。
+    """跨页复用组合位置时，页面状态必须跟着"是哪一页"重置。
 
     Compose 会把同一位置的 composable 复用给不同的参数。此前这些页面的数据状态是
     裸 `remember {}`：从画师 A 进 B 再返回 A，会出现"A 的滚动状态 + B 的作品列表"，
@@ -210,13 +190,16 @@ def test_screen_state_is_keyed_by_its_own_identity():
     works = _strip_comments(_kt("FeaturesWorks"))
     assert "var hits by remember(type, tag)" in works, "分区页列表没按 (type, tag) 键控"
     probe = _strip_comments(_kt("ProbeScreen"))
-    assert "remember(kindInit, termInit, siteInit)" in probe, "探针页状态没按入口参数键控"
+    # 3.9.1：换源模式多两个入口参数（目标社团/作品），同样必须参与键控——
+    # 从外部库 A 进、再从 B 进时，沿用 A 的替换目标会把别人的包换掉
+    assert "remember(kindInit, termInit, siteInit, rgInit, rwInit)" in probe, \
+        "探针页状态没按入口参数键控"
     reader = _strip_comments(_kt("ReaderScreen"))
     assert "remember(source) { ReaderUiState(prefs) }" in reader, "阅读器 UI 状态没按作品键控"
 
 
 def test_pull_to_refresh_does_not_double_load():
-    """3.7.63：下拉刷新只该拉一次。
+    """下拉刷新只该拉一次。
 
     此前 `LaunchedEffect(type, tag, reloadKey, refreshing)` 把 `refreshing` 也当键：
     下拉把它写成 true（触发一次），拉完复位 false（又触发一次），等于每次下拉都多跑
@@ -229,7 +212,7 @@ def test_pull_to_refresh_does_not_double_load():
 
 
 def test_update_check_runs_on_start_and_on_reconnect():
-    """3.7.64：更新检查不能只挂在"首页加载成功"这一条路上。
+    """更新检查不能只挂在"首页加载成功"这一条路上。
 
     用户反馈"没收到更新"：`checkUpdate()` 原先只在 `loadHome()` 成功后调用。启动那次首页
     请求失败（离线 / 扫描中）就再也不会检查，直到重启且首页恰好成功。现在三条路都要有：
@@ -243,3 +226,16 @@ def test_update_check_runs_on_start_and_on_reconnect():
     assert "fun AppState.checkUpdate(force: Boolean = false)" in update, "checkUpdate 没有手动模式"
     assert "已是最新" in update and "检查更新失败" in update, "手动检查没有给出反馈"
     assert "v.versionCode > cur" in update, "版本比较没有用 versionCode"
+
+
+def test_extlib_import_sends_the_group_not_the_dialog_payload():
+    """3.9.12 事故：`ExtLibImportDialog` 的 `onConfirm` 回传的是**作品名**（整社团时恒为空串），
+    封面墙那处把它当社团名，于是请求体成了 `{"group": ""}`，服务端只能回「缺少 group」——
+    面板侧查了三轮才在日志里看到那个空串。守卫这条接线：社团名只能来自卡片自己的 `askAll`。
+    """
+    src = _strip_comments(_kt("ExtLibScreen"))
+    assert "val g = askAll" in src, "封面墙导入没有取卡片上的社团名（askAll）"
+    assert 'importExtLib(scope, ctx, g, "")' in src, "封面墙导入没有用手上的社团名发请求"
+    assert not re.search(r"onConfirm\s*=\s*\{\s*g\s*->.*importExtLib\(scope, ctx, g,", src), (
+        "onConfirm 的形参是作品名，不能当社团名传给 importExtLib"
+    )

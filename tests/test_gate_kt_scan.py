@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Kotlin 函数级扫描器回归（3.7.43）。
+"""Kotlin 函数级扫描器回归。
 
 `scripts/quality_gate.py::_kt_functions` 是 Kotlin 函数两维（50 行 / cc 15）的度量口径，
 无 AST 全靠括号平衡 + 关键词计数，边界 case 必须钉死：

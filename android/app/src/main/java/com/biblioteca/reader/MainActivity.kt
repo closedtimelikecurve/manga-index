@@ -24,6 +24,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -146,6 +148,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        installSafeCoverImageLoader(this)   // 3.7.130 内测模式纯本机：封面拦截器装进加载器
         setContent { AppThemeRoot { App() } }
     }
 }
@@ -208,9 +211,18 @@ fun App() {
     val prefs = remember { ctx.getSharedPreferences("biblioteca", Context.MODE_PRIVATE) }
     val scope = rememberCoroutineScope()
     val s = remember { AppState(ctx, prefs, scope) }
+    // 3.7.116：本地模式切换入口（品牌卡滑动时回调），落盘/回首页/刷新书架都在 AppState 里。
+    androidx.compose.runtime.SideEffect {
+        setLocalMode = { on -> s.setLocalMode(on) }
+        appNav = { sc -> s.nav(sc) }   // 3.9.11：工具栏下载图标跳页（与 setLocalMode 同套注入）
+        HomeFx.scope = scope   // 3.7.131：换页动效要用组合的帧时钟（自建 scope 没时钟会挂死）
+    }
     // 3.7.73：语言与主题偏好（§4.6 双端对齐，对齐网页 i18n/theme）
-    AppI18n.load(prefs)
-    ThemePrefs.load(prefs)
+    // 3.7.127：收敛进 remember —— 原先裸调，App() 每次重组都重读偏好；模式切换引发的
+    // 重组会把 ACCENT/ACCENT2 瞬间重置成目标色，把颜色动画当场覆盖（实测"没有过渡"）。
+    remember { AppI18n.load(prefs); ThemePrefs.load(prefs) }
+    // 3.7.131 平行主题的颜色过渡：镶边对逐帧渐变（实现与实测结论见 HomeFx.TintTransition）
+    HomeFx.TintTransition(localMode)
     if (s.showSettings) {
         SettingsScreen(s.serverUrl, s.token,
             onSaved = { u, t -> s.onSettingsSaved(u, t) },
@@ -240,6 +252,7 @@ fun AppEffects(s: AppState) {
     ForegroundWakeEffect(s, ctx, probeWake)
     NetworkWakeEffect(ctx, probeWake)
     LaunchedEffect(probeWake) { probeLoop(s, probeWake) }
+    LaunchedEffect(Unit) { FavoritesHub.loadAsync() }   // 3.7.133 卡片小爱心的点亮判定
     LaunchedEffect(Unit) {
         while (true) {
             if (s.inForeground) s.syncFromServer()
@@ -253,6 +266,7 @@ fun AppEffects(s: AppState) {
     // 失败不打扰（离线是常态）；进主题/图库页会显式重试并把失败原因显示出来。
     LaunchedEffect(Unit) { withContext(Dispatchers.IO) { ThemeActions.syncOnStart(ctx) } }
     AppProbeWatchEffect(s)
+    AppDownloadHubEffect(s)
     s.imgCacheMb = s.imageCacheMb()
     DownloadManager.bind(ctx, s.scope)
     DownloadManager.onShelfChanged = { s.refreshShelf() }
@@ -320,11 +334,24 @@ private fun AppProbeWatchEffect(s: AppState) {
     }
 }
 
+/** 3.9.11：下载图标的全局采样——在跑 2s、空闲 8s。四类任务里只有本机下载是进程内状态，
+ *  其余三路（清单/搜索/换源）都跑在服务端，不轮询就看不见别人启动的任务。 */
+@Composable
+private fun AppDownloadHubEffect(s: AppState) {
+    LaunchedEffect(Unit) {
+        while (true) {
+            if (s.inForeground && s.online != false) downloadHubTick(s)
+            delay(if (DownloadHub.running) 2_000 else 8_000)
+        }
+    }
+}
+
 @Composable
 fun AppGestureFrame(s: AppState, content: @Composable () -> Unit) {
-    // 一级页（四个 tab）：返回手势在这里不退出 App
+    // 一级页（三个 tab）：返回手势在这里不退出 App
+    // 3.7.118：书架已降为二级页，不再算一级
     val firstLevel = s.screen is Screen.Home || s.screen is Screen.Resume ||
-        s.screen is Screen.Favorites || s.screen is Screen.Shelf
+        s.screen is Screen.Favorites
     // 3.6.152：只同步"抽屉开着时右滑收回"这一条（唤起抽屉的手势已删，不再有 onSwipeLeft）。
     SideEffect {
         SwipeNav.closeArmed = appDrawerOpen
@@ -337,8 +364,13 @@ fun AppGestureFrame(s: AppState, content: @Composable () -> Unit) {
 
 @Composable
 fun AppContent(s: AppState) {
+    // 3.7.142：一级三屏改 HorizontalPager —— 跟手翻页（用户要的"微信那种"），
+    // 搜索栏固定在其上方的 Level1TopBar 里，翻页只动下面的内容（见 Level1Pager）。
+    // 二级页仍走 AppScreenHost；pager 只在"一级 + 无返回栈"时存在，因此二级页永远抢不到手势。
+    val tabs = level1Tabs()
+    val idx = tabs.indexOfFirst { it == s.screen }
     Box(Modifier.fillMaxSize()) {
-        AppScreenHost(s)
+        if (s.navStack.size <= 1 && idx >= 0) Level1Pager(s, tabs, idx) else AppScreenHost(s)
         AppProbeTicker(s)          // 3.7.56：任何页面右下角都能看到分区爬取进度
     }
     AppBottomCapsule(s)
@@ -352,7 +384,6 @@ fun AppContent(s: AppState) {
     AppWorkMenu(s)
     AppAddOriginalDialog(s)
     AppRemoveOriginalDialog(s)
-    AppDelCoverDialog(s)
     AppDownloadBanner(s)
     AppCompatDialog(s)
     AppUpdateDialog(s)
@@ -379,12 +410,8 @@ private fun AppDrawerPanel(s: AppState) {
     val drawerCtx = LocalContext.current
     // 3.7.59：清缓存前先确认——只清封面缩略图，绝不动本地书架里的作品
     var confirmClear by remember { mutableStateOf(false) }
-    // 3.7.74：语言/主题已拆成二级界面，抽屉只剩入口；可滚动保留作窄屏兜底。
-    // 3.7.75：根部再提供一次 LocalContentColor=TXT 双保险（DrawerRow 已显式着色，
-    // 但任何未来漏写 color 的子组件在深底上不再是黑字）。
-    // 3.7.110：抽屉每次展开都拉一次服务端的内测模式状态（抽屉收起时组合被移除，
-    // 再次展开会重建 → 这里就重新跑一次）。
-    LaunchedEffect(Unit) { s.refreshSafeCovers() }
+    // 3.7.74/75：语言·主题已拆二级界面，这里只留入口；根节点补 LocalContentColor=TXT 双保险
+    // （防未来漏写 color 的子组件在深底上变黑字）。3.7.130：内测状态在本机 prefs，无需拉取。
     Column(Modifier.fillMaxHeight().width(280.dp)
         .background(Color(0xFF140F22))
         .verticalScroll(rememberScrollState())) {
@@ -394,15 +421,11 @@ private fun AppDrawerPanel(s: AppState) {
             Text("📚 " + AppI18n.s("禁书目录 Index"), color = Color(0xFFF2EEFA), fontSize = 17.sp, modifier = Modifier.padding(horizontal = 20.dp))
             Text(AppI18n.s("个人本地文库"), color = Color(0xFF9A8FB8), fontSize = 11.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 5.dp))
             Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x24FFFFFF)))
-            DrawerRow("📥 " + AppI18n.s("导入文件")) { appDrawerOpen = false; s.nav(Screen.Import) }
-            DrawerRow("📊 " + AppI18n.s("统计")) { appDrawerOpen = false; s.nav(Screen.Stats) }
-            DrawerRow("🕷 " + AppI18n.s("清单下载器")) { appDrawerOpen = false; s.nav(Screen.Crawl) }
-            // 3.7.59：新爬虫独立入口（与清单爬虫各跑各的；分区页右上角也是同一个入口）
-            DrawerRow("⛏ " + AppI18n.s("搜索下载器")) {
-                appDrawerOpen = false; s.nav(Screen.Probe("author", ""))
-            }
-            DrawerRow("🚫 " + AppI18n.s("词条黑名单")) { appDrawerOpen = false; s.nav(Screen.Blacklist) }
-            DrawerRow("🏷 " + AppI18n.s("别名登记")) { appDrawerOpen = false; s.nav(Screen.Aliases) }
+            // 3.7.118：书架降为二级页（本地模式首页就是本地库），从抽屉进，两种模式都能用
+            DrawerRow(AppI18n.s("📚 本地书架")) { appDrawerOpen = false; s.nav(Screen.Shelf) }
+            // 3.7.119：只能联网成立的六项在本地模式整块隐去（原先只是点了提示「未联网」，
+            // 摆在那里等于给用户一排按不动的按钮）。
+            if (!localMode) DrawerOnlineRows(s)
             DrawerRow("🧹 " + AppI18n.s("清图片缓存") + "（%.0f MB）".format(s.imgCacheMb)) {
                 appDrawerOpen = false; confirmClear = true
             }
@@ -413,7 +436,7 @@ private fun AppDrawerPanel(s: AppState) {
             DrawerRow("🌐 " + AppI18n.s("语言")) { appDrawerOpen = false; s.nav(Screen.Lang) }
             DrawerRow("🎨 " + AppI18n.s("主题")) { appDrawerOpen = false; s.nav(Screen.Theme) }
             // 3.7.110 内测模式：所有封面换成占位图——把界面截给别人看时不用逐张打码。
-            // 状态在服务端 config.json（不是本机 prefs），网页端切过这里也同步。
+            // 3.7.130：开关纯本机（prefs + Coil 拦截器），本地模式同样可用，不再按模式隐去。
             DrawerSwitchRow("🛡 " + AppI18n.s("内测模式"), s.safeCovers) { s.toggleSafeCovers(it) }
         }
     }

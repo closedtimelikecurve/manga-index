@@ -53,6 +53,9 @@ function handleTagOrArtistClick(e) {
 
 /* 卡片点击 → 阅读/社团/标签/画师档案(委托到 #grid) */
 $('#grid').addEventListener('click', e => {
+  // 3.7.0 外部库自持一套卡片委托（extlib.js::extlibGridClick）：那里的 `.card` 没有
+  // works 行，走下面的 openReader 会打到主库 /api/pages 上并 404。视图不对就整段让开。
+  if (state.view === 'extlib') return;
   if (handleTagOrArtistClick(e)) return;
   const inboxRead = e.target.closest('[data-act="inbox-read"]');
   if (inboxRead) { openReader('收件箱', inboxRead.dataset.id); return; }   // 3.4.2 收件箱先读后入库；收件箱=真实社团名 i18n:data
@@ -144,8 +147,24 @@ $('#viewHead').addEventListener('click', e => {
   if (state.view === 'lang') { location.hash = state.langReturn || '#/'; return; }
   if (state.view === 'info') { location.hash = state.infoReturn || '#/'; return; }
   if (state.view === 'tag') { location.hash = state.tagReturn || '#/'; state.tagReturn = null; return; }
+  if (state.view === 'extlib') { location.hash = '#/extlib'; return; }   // 社团页返回封面墙
   location.hash = '#/';
 });
 $('#btnImport').addEventListener('click', () => { location.hash = '#/import'; });
 $('#btnInbox').addEventListener('click', () => { location.hash = '#/inbox'; });
+$('#btnExtlib').addEventListener('click', () => { location.hash = '#/extlib'; });
 $('#btnStats').addEventListener('click', () => { location.hash = '#/stats'; });
+/* 3.9.43 顶栏刷新键（与扫码配对并排）。
+   ?refresh=1 会跳过索引缓存重扫，比 F5 更彻底：刷新页面只是重新拉缓存数据。
+   在外部库页时顺手把外部库一起重扫，否则用户会以为按钮没管外部库。 */
+$('#btnTopRefresh').addEventListener('click', async () => {
+  const btn = $('#btnTopRefresh');
+  btn.disabled = true;
+  try {
+    if (state.view === 'extlib') await loadExtlib(true);
+    await refresh(true);
+    showToast(t('已重新扫描文库'));
+  } finally {
+    btn.disabled = false;
+  }
+});

@@ -151,8 +151,8 @@ internal fun MonitorWorkCard(title: String, cover: String, state: String,
         .padding(8.dp), verticalAlignment = Alignment.Top) {
         CrawlItemCover(cover)
         Column(Modifier.weight(1f).padding(start = 8.dp)) {
-            Text(title, color = TXT, fontSize = 12.sp,
-                lineHeight = 17.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
+            // 3.7.114：与网页端一致——监控卡片里的作品名也完整显示，不截断（同 ProbeScreen）。
+            Text(title, color = TXT, fontSize = 12.sp, lineHeight = 17.sp)
             Row(Modifier.padding(top = 5.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(stateText, color = crawlStateColor(state), fontSize = 10.sp)
                 if (note.isNotEmpty()) {
@@ -188,7 +188,7 @@ internal fun crawlStateColor(state: String): Color = when (state) {
 
 private fun crawlItemNote(it: Api.CrawlItem): String = when {
     it.state == "downloading" && it.bytes > 0 ->
-        fmtJobBytes(it.bytes) + if (it.bytesTotal > 0) " / " + fmtJobBytes(it.bytesTotal) else ""
+        fmtBytesShort(it.bytes) + if (it.bytesTotal > 0) " / " + fmtBytesShort(it.bytesTotal) else ""
     it.state == "downloading" -> AppI18n.s("连接中…")
     it.state == "fail" || it.state == "unmatched" || it.state == "skip" -> it.msg.take(40)
     it.state == "ok" -> it.msg.take(40)
@@ -196,8 +196,3 @@ private fun crawlItemNote(it: Api.CrawlItem): String = when {
     else -> it.msg.take(40)
 }
 
-private fun fmtJobBytes(n: Long): String = when {
-    n >= 1048576 -> String.format("%.1f MB", n / 1048576.0)
-    n >= 1024 -> String.format("%.0f KB", n / 1024.0)
-    else -> "$n B"
-}

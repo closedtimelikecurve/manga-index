@@ -55,13 +55,15 @@ fun fmtBytesShelf(n: Long): String = when {
 fun ShelfScreen(offline: Boolean, entries: List<LibraryStore.Entry>,
                 updateFlags: Map<String, Boolean>,
                 onOpenReader: (LibraryStore.Entry) -> Unit,
-                onDelete: (LibraryStore.Entry) -> Unit, onRetryOnline: () -> Unit,
+                onDelete: (LibraryStore.Entry) -> Unit,
                 // 3.7.13：下载管理入口（更新检查移入下载页）；3.7.95：菜单键→抽屉
                 onOpenDownloads: () -> Unit, onOpenDrawer: () -> Unit = {},
                 // 3.7.60：从 works/ 找回作品（索引丢了但文件还在时用）
                 onRecover: () -> Unit = {},
                 // 3.7.12 下拉刷新（本地数据重扫）/ 滚动位置跨返回保留
-                onRefresh: () -> Unit = {}, gridState: LazyGridState = LazyGridState()) {
+                onRefresh: () -> Unit = {}, gridState: LazyGridState = LazyGridState(),
+                // 3.7.118：本页已降为二级页（从抽屉进），搜索栏左侧需要返回键
+                onBack: () -> Unit = {}) {
     val ctx = LocalContext.current
     var askDelete by remember { mutableStateOf<LibraryStore.Entry?>(null) }
     // 3.7.12 区域内搜索：只在本书架已加载条目里按作品名/社团名过滤（本地模式无菜单）
@@ -79,11 +81,9 @@ fun ShelfScreen(offline: Boolean, entries: List<LibraryStore.Entry>,
     val shown = shelfShown(entries, query)
 
     Column(Modifier.fillMaxSize()) {
-        RegionSearchBar(
-            query = query, onQueryChange = { query = it },
-            placeholder = AppI18n.s("搜索本地书架作品 / 社团"),
-            onMenu = onOpenDrawer,
-            counter = if (query.isNotBlank()) AppI18n.sf("%1 部", shown.size) else "")
+        // 3.7.118：本页降为二级页（抽屉进）——顶部不再挂品牌卡，搜索栏左侧与系统返回键都回上一级
+        BackHandlerOn(onBack)
+        ShelfTopArea(query, { query = it }, shown.size, onOpenDrawer, onBack)
         // 3.7.12 下拉刷新：列表顶部下拉重扫本地书架
         androidx.compose.material3.pulltorefresh.PullToRefreshBox(
             isRefreshing = refreshing,
@@ -92,7 +92,7 @@ fun ShelfScreen(offline: Boolean, entries: List<LibraryStore.Entry>,
         ) {
             // 3.7.86：标题/统计/离线横幅全部进滚动内容，只有搜索栏常驻顶部
             ShelfBody(entries.isEmpty(), query, shown, ctx, gridState, updateFlags,
-                header = { ShelfTopHeader(offline, onOpenDownloads, entries.size, usage, onRetryOnline) },
+                header = { ShelfTopHeader(offline, onOpenDownloads, entries.size, usage) },
                 onOpenReader = onOpenReader, onRecover = onRecover,
                 onLongPress = { askDelete = it })
         }   // PullToRefreshBox（3.7.12）
@@ -107,13 +107,6 @@ fun ShelfScreen(offline: Boolean, entries: List<LibraryStore.Entry>,
 private fun shelfShown(entries: List<LibraryStore.Entry>, query: String) =
     entries.filter { e ->
         e.work.contains(query, ignoreCase = true) || e.group.contains(query, ignoreCase = true) }
-
-/** 离线横幅（3.7.37 起统一走 OfflineBanner，与首页/续读/喜爱同一份样式）。 */
-@Composable
-private fun ShelfOfflineBanner(onRetryOnline: () -> Unit) {
-    OfflineBanner(onRetry = onRetryOnline)
-    Spacer(Modifier.height(8.dp))
-}
 
 /** 页头：标题 + 下载入口（在线时常驻；有活动任务时文字变「下载中」）。 */
 @Composable
@@ -133,10 +126,10 @@ private fun ShelfHeader(offline: Boolean, onOpenDownloads: () -> Unit) {
 /** 书架页头（3.7.86）：标题 + 下载入口 + 离线横幅 + 统计行——整体随内容滚走。 */
 @Composable
 private fun ShelfTopHeader(offline: Boolean, onOpenDownloads: () -> Unit,
-                           total: Int, usage: Long, onRetryOnline: () -> Unit) {
+                           total: Int, usage: Long) {
     Column {   // 3.7.95：grid item 里多根内容会同格叠放（标题与统计行重叠的根因），必须包容器
         ShelfHeader(offline, onOpenDownloads)
-        if (offline) ShelfOfflineBanner(onRetryOnline)
+        // 3.7.120：离线横幅已撤（会顶动整页），断网状态由底部功能栏的断网徽标统一表达
         ShelfStatsRow(total, usage)
     }
 }
@@ -315,10 +308,8 @@ suspend fun checkShelfUpdates(entries: List<LibraryStore.Entry>): Pair<Set<Strin
         for (e in entries) {
             try {
                 val m = Api.exportManifest(e.group, e.work)
-                if (!m.downloadable) {           // 文件夹作品本就不可导出：来源仍有效
-                    LibraryStore.setStale(e.key, false)
-                    continue
-                }
+                // 3.7.124：只剩压缩包作品，manifest 一律可下载，原先「folder 视作来源仍有效」
+                // 的短路已删除。
                 LibraryStore.setStale(e.key, false)
                 if (m.size != e.serverSize || m.mtime != e.serverMtime) updated.add(e.key)
             } catch (e2: ApiException) {
@@ -332,3 +323,15 @@ suspend fun checkShelfUpdates(entries: List<LibraryStore.Entry>): Pair<Set<Strin
         }
         stale to updated
     }
+
+/** 3.7.118：书架页顶部区 = 常驻区域搜索栏（左侧返回键）。
+ *  品牌卡已撤：首页 Hero 的「本地模式」卡是同一张图同一套文案，书架页再放一份属于重复入口。
+ *  仍抽成同文件独立函数：ShelfScreen 本体不越过 F002 的 50 行预算。 */
+@Composable
+private fun ShelfTopArea(query: String, onQueryChange: (String) -> Unit,
+                         shownCount: Int, onOpenDrawer: () -> Unit, onBack: () -> Unit) {
+    RegionSearchBar(query = query, onQueryChange = onQueryChange,
+        placeholder = AppI18n.s("搜索本地书架作品 / 社团"),
+        onMenu = onOpenDrawer, onBack = onBack,
+        counter = if (query.isNotBlank()) AppI18n.sf("%1 部", shownCount) else "")
+}

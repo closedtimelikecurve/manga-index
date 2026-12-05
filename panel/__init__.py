@@ -23,10 +23,10 @@
   images.py   封面读取 / 缩略图 / 低带宽转码 / Tailscale 判路
   audio.py    音频页 / lrc 解析
   pages.py    页序 / 版本分组
-  naming.py   「增补信息 → 规范文件名」纯函数（3.6.45 Stage4；不 import app）
-  text.py     纯文本与括号处理（3.6.64 从 djc_parse 拆出）
-  terms.py    原作词条名单与加载（3.6.64 从 djc_parse 拆出）
-  state.py    进程内唯一可变状态 LibraryState（3.6.49；__slots__，无 I/O）
-  host.py     h()：按名解析"当前真正在跑的应用模块"（3.6.55，避免反向 import app）
-  http.py     @mutating 装饰器 + MUTATING_ENDPOINTS（3.6.53，写端点与扫描互斥）
+  naming.py   「增补信息 → 规范文件名」纯函数（Stage4；不 import app）
+  text.py     纯文本与括号处理（从 djc_parse 拆出）
+  terms.py    原作词条名单与加载（从 djc_parse 拆出）
+  state.py    进程内唯一可变状态 LibraryState（__slots__，无 I/O）
+  host.py     h()：按名解析"当前真正在跑的应用模块"（避免反向 import app）
+  http.py     @mutating 装饰器 + MUTATING_ENDPOINTS（写端点与扫描互斥）
 """

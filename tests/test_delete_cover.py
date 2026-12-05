@@ -59,8 +59,8 @@ def test_delete_cover_removes_first_page(zip_work):
 
 
 def test_delete_cover_added_at_stable(zip_work):
-    """3.6.111 回归钉：删首图推进 works.mtime，但 added_at（首次入库时间）不动——
-    分区内"新→旧"排序键（APP 3.7.69 起）改用 added_at，修改过的作品不得顶到"最新"。"""
+    """回归钉：删首图推进 works.mtime，但 added_at（首次入库时间）不动——
+    分区内"新→旧"排序键（APP ）改用 added_at，修改过的作品不得顶到"最新"。"""
     lib0 = app.get_library(force=True)
     w0 = next(w for g in lib0["groups"] if g["name"] == "社团D"
               for w in g["works"] if w["name"] == "[社团D] 作品D")
@@ -91,19 +91,6 @@ def test_delete_cover_rejects_single_page_work(tmp_path, monkeypatch):
     r = client.post("/api/delete-cover", json={"group": "社团D", "work": "[社团D] 单页"})
     assert r.status_code == 400
     assert "仅剩 1 页" in r.get_json()["message"]
-
-
-def test_delete_cover_rejects_folder_work(tmp_path, monkeypatch):
-    root, circ = _make_lib(tmp_path, monkeypatch)
-    folder = circ / "散图作品"
-    folder.mkdir()
-    (folder / "cover.jpg").write_bytes(JPG)
-    (folder / "p2.jpg").write_bytes(JPG)
-    client = app.app.test_client()
-    r = client.post("/api/delete-cover", json={"group": "社团D", "work": "散图作品"})
-    assert r.status_code == 400
-    assert "仅支持压缩包作品" in r.get_json()["message"]
-    assert (folder / "cover.jpg").exists()
 
 
 def test_delete_cover_rejects_unknown_work(tmp_path, monkeypatch):

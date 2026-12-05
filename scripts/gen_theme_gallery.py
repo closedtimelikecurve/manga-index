@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""生成内置主题图库资产（3.6.122）。
+"""生成内置主题图库资产。
 
 产物（提交进仓库，运行时不依赖本脚本，也不依赖 PIL）：
 * `b01_default_bg.jpg`   ← `static/img/bg.jpg` 重编码（默认背景图入图库）
@@ -72,7 +72,7 @@ def _radial_glow(size, center, radius, color, steps=48):
 
 
 def draw_solid(color, name):
-    """纯色图（3.6.128：图库要保留「纯黑背景」这一档，等价于"不要背景图"）。"""
+    """纯色图（图库要保留「纯黑背景」这一档，等价于"不要背景图"）。"""
     return _save(Image.new("RGB", (W, H), color), name, quality=85)
 
 
@@ -137,7 +137,7 @@ def draw_dusk(rng):
         d.polygon([(x, H), (x + width, H), (x + width + H, 0), (x + H, 0)], fill=color)
         x += width + int(rng.uniform(14, 52))
         i += 1
-    # 加色叠加（blend 会逐层乘 0.62，十几层后必然衰减成纯黑——3.6.122 第一版就踩了这个）
+    # 加色叠加（blend 会逐层乘 0.62，十几层后必然衰减成纯黑——第一版就踩了这个）
     img = ImageChops.add(img, Image.eval(layer, lambda v: v * 9 // 20))
     img = img.filter(ImageFilter.GaussianBlur(6.0))
     img = Image.blend(img, _vgrad((W, H), (8, 5, 16), (8, 5, 16)), 0.28)   # 压饱和，贴夜色
@@ -161,7 +161,7 @@ def main():
     if args.defaults:
         print(_resized_jpeg(os.path.join(ROOT, "static", "img", "bg.jpg"), "b01_default_bg.jpg"))
         print(_resized_jpeg(os.path.join(ROOT, "static", "img", "hero.jpg"), "b02_default_hero.jpg"))
-        # 3.6.127：手机端内置默认背景（`settings_bg.jpg` 的源图，此前漏在图库外）
+        # 手机端内置默认背景（`settings_bg.jpg` 的源图，此前漏在图库外）
         print(_resized_jpeg(os.path.join(ROOT, "static", "img", "side.jpg"), "b09_default_mobile.jpg"))
     if args.draw:
         rng = random.Random(args.seed)

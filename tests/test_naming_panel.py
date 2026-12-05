@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""panel/naming.py 单测（3.6.45 Stage4）。
+"""panel/naming.py 单测（Stage4）。
 
 为什么单独建文件：这块规则原先埋在 `app.api_supplement_info` 的请求处理里，只能靠
 「起 Flask + 造文献库 + 打 HTTP」间接覆盖；抽成纯函数后可以逐条钉死命名契约
@@ -82,3 +82,41 @@ def test_bare_term_preserved_when_no_circle():
 def test_nothing_to_build_returns_empty():
     """无标题/无词条 → 空串，端点据此回 400（"至少填写名称"）。"""
     assert naming.canonical_from_fields({}, _analyzed()) == ""
+
+
+# ---------------- 四个"空值/重复"边界 ----------------
+
+def test_missing_uncensored_key_defaults_to_off():
+    """解析结果里没有 `uncensored` 键时不能默认标 [無修正]（`get(..., True)` 会加错前缀）。"""
+    a = _analyzed("[社团甲 (画师乙)] 标题")
+    a.pop("uncensored", None)
+
+    got = naming.canonical_from_fields({"title": "标题"}, a)
+
+    assert "[無修正]" not in got, got
+
+
+def test_translator_falls_back_to_parsed_groups():
+    """表单没有 translator 栏时用解析出的汉化组；`(a.get("groups") or [])` 写 `and`
+    会让汉化组整个丢失（重命名把【汉化组】弄没了）。"""
+    a = _analyzed("[社团甲 (画师乙)] 标题 【兔司姬漢化組】")
+    assert a.get("groups"), "夹具没解析出汉化组"
+
+    got = naming.canonical_from_fields({"title": "标题"}, a)
+
+    assert got.endswith("【兔司姬漢化組】"), got
+
+
+def test_no_bare_term_means_no_empty_bracket():
+    """没有待定词条时不能拼出空括号（`and` 写 `or` 后 bare 为空也进分支，末尾多一个 `[]`）。"""
+    got = naming.canonical_from_fields({"title": "标题"}, _analyzed())
+
+    assert got == "标题", got
+
+
+def test_circle_containing_personal_is_not_duplicated():
+    """社团名里已经带着个人名时不再拼一次（`and` 写 `or` 会变成 `[社团 (个人) (个人)]`）。"""
+    got = naming.canonical_from_fields(
+        {"circle": "社团甲 (画师乙)", "personal": "画师乙", "title": "标题"}, _analyzed())
+
+    assert got == "[社团甲 (画师乙)] 标题", got

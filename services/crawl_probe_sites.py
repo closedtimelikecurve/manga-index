@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""services/crawl_probe_sites.py —— 「分区爬取」的多站点搜索/下载适配（3.7.57）。
+"""services/crawl_probe_sites.py —— 「分区爬取」的多站点搜索/下载适配。
 
 为什么单独成模块：`crawl_probe.py` 只管封面代理与统一结果结构，站点差异
 （JM 的 jmcomic 客户端 / N 站的 v2 JSON API / 各自的下载器）放这里，避免把
@@ -17,7 +17,7 @@ import threading
 import urllib.parse
 
 import common
-from common import crawl_log as log    # 3.6.156：services 层零 crawlers 顶层依赖
+from common import crawl_log as log    # services 层零 crawlers 顶层依赖
 
 SITES = ("wnacg", "jmcomic", "nhentai", "ehentai")
 SITE_LABELS = {"wnacg": "wnacg", "jmcomic": "JM", "nhentai": "N站", "ehentai": "E站"}
@@ -59,7 +59,7 @@ def site_of(site):
     return s if s in SITES else DEFAULT_SITE
 
 
-# 3.6.156：分区爬取的站点可用性（公开版只带 JM 直连 → 只有 jmcomic 站点可用）。
+# 分区爬取的站点可用性（公开版只带 JM 直连 → 只有 jmcomic 站点可用）。
 _SITE_MODULE = {"wnacg": "crawlers.crawl_wnacg", "jmcomic": "crawlers.crawl_jm_direct",
                 "nhentai": "crawlers.crawl_nh_direct", "ehentai": "crawlers.crawl_ehentai"}
 
@@ -81,7 +81,7 @@ def site_label(site):
 
 
 def _nh_thumb(thumbnail):
-    """缩略图 → 绝对地址。字段形状有两种，都要认（3.7.66）：
+    """缩略图 → 绝对地址。字段形状有两种，都要认：
 
       * v2 搜索 / 网页结果：`galleries/<media_id>/thumb.webp` 这类**字符串**；
       * v2 画廊详情（`/api/v2/galleries/<id>`）：**对象**
@@ -108,7 +108,7 @@ def nh_api_search_url(term, page):
             + urllib.parse.quote(str(term or "").strip()) + "&page=" + str(page))
 
 
-# JM 封面图床（3.7.61 实测）：`cdn-msp*.jmapiproxy*.cc` 一族现在全部不可用
+# JM 封面图床（实测）：`cdn-msp*.jmapiproxy*.cc` 一族现在全部不可用
 # （403/连接被断），`cdn-msp*.jmapinodeudzn.net` 是可用镜像、且同一车号在各镜像上都存在。
 # 所以**不再**用 jmcomic 的 get_album_cover_url —— 它 random.choice 整个域名表，
 # 等于一半概率抽到死域名，封面时有时无。
@@ -210,7 +210,7 @@ def search(site, term, page=1, kind=""):
 
 def download(site, aid, title, token="", on_progress=None):
     """非 wnacg 站点下载。返回 (落盘路径|None, 失败原因)。
-    EH 的 aid 是 gid，token 必带；JM/N站/E站 3.6.112 起支持字节进度回调。"""
+    EH 的 aid 是 gid，token 必带；JM/N站/E站 支持字节进度回调。"""
     s = site_of(site)
     if s == "jmcomic":
         return _download_jm(aid, title, on_progress=on_progress)
@@ -258,7 +258,7 @@ def _download_eh(aid, token="", title="", on_progress=None):
         return zpath, (reason or None)
     except Exception as e:
         log("[分区爬取-EH] 下载失败：%s %s" % (type(e).__name__, str(e)[:100]))
-        return None, "E站下载失败：%s %s" % (type(e).__name__, str(e)[:80])
+        return None, "E站下载失败：%s" % common.humanize_net_error(e)
 
 
 def _download_jm(aid, title, on_progress=None):
@@ -273,7 +273,7 @@ def _download_jm(aid, title, on_progress=None):
         return zpath, (None if zpath else "JM 下载失败")
     except Exception as e:
         log("[搜索下载器-JM] 下载失败：%s %s" % (type(e).__name__, str(e)[:100]))
-        return None, "JM 下载失败：%s %s" % (type(e).__name__, str(e)[:80])
+        return None, "JM 下载失败：%s" % common.humanize_net_error(e)
 
 
 def _download_nh(aid, on_progress=None):
@@ -288,4 +288,4 @@ def _download_nh(aid, on_progress=None):
         return zpath, (reason or None)
     except Exception as e:
         log("[分区爬取-NH] 下载失败：%s %s" % (type(e).__name__, str(e)[:100]))
-        return None, "N站下载失败：%s %s" % (type(e).__name__, str(e)[:80])
+        return None, "N站下载失败：%s" % common.humanize_net_error(e)

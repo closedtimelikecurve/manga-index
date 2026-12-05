@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
-"""3.6.31「原作分区内同一作品出现两张卡片」回归测试。
+"""「原作分区内同一作品出现两张卡片」回归测试。
 
 报障：原作分区内会看到同一部作品有两张作品卡。
 
-根因：3.7.4 的 `_build_coop_groups` 让**合作社团**（文件名 [A、B] / [A,B] 拆出
+根因： `_build_coop_groups` 让**合作社团**（文件名 [A、B] / [A,B] 拆出
 circles≥2）的作品**同时挂进 A 与 B 两个社团**做交叉引用。而 `/api/works`（标签/原作
 分区页数据源）的实现是"遍历所有社团 → 命中标签就 append 一条"，于是同一部作品被
 计两次 → 界面上两张一模一样的卡。`/api/search` 同款问题。
@@ -88,6 +88,32 @@ def test_coop_work_appears_once_in_search(lib_env):
     data = client.get("/api/search?q=唯一关键词合作本").get_json()
     names = [it["work"]["name"] for it in data["works"]]
     assert names.count(names[0]) == 1, "搜索结果里同一作品重复：%s" % names
+
+
+def test_broken_work_does_not_break_zone_page(lib_env, monkeypatch):
+    """单部作品的元数据组装失败 → 跳过它，其余照常返回（不能整页 500）。
+
+    3.9.17 报障："替换后进含水印组偶尔崩"。`public_work` 里有真实 IO（水印结果表、
+    文件 mtime），换源替换的那一瞬间正好撞上就可能抛——一条坏数据不该让整个分区打不开。
+    """
+    d = lib_env / "社团X"
+    d.mkdir()
+    _make_zip(d / ("[社团X] 好作品 (%s).zip" % ZONE))
+    _make_zip(d / ("[社团X] 坏作品 (%s).zip" % ZONE))
+    app.get_library(force=True)
+
+    real = app.public_work
+
+    def fake(w):
+        if "坏作品" in w["name"]:
+            raise RuntimeError("模拟元数据组装失败")
+        return real(w)
+
+    monkeypatch.setattr(app, "public_work", fake)
+    r = app.app.test_client().get("/api/works?type=original&tag=" + ZONE.replace(" ", "%20"))
+    assert r.status_code == 200
+    names = [it["work"]["name"] for it in r.get_json()["works"]]
+    assert len(names) == 1 and "好作品" in names[0], names
 
 
 def test_plain_work_unchanged(lib_env):

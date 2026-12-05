@@ -5,7 +5,7 @@
 （`_STATE_DIR` / `_GALLERY_DIR` / `_BUILTIN_DIR` / `_THEME_BG_DEFAULT`），全部指向 tmp_path，
 绝不写真实 `_state/`；`APP_DIR` 不动（它承载 VERSION 等定位，见 conftest 的说明）。
 
-3.6.122 起「选用」按端记录（`theme_bg_<client>.*` / `theme_active_<client>.txt`）；
+「选用」按端记录（`theme_bg_<client>.*` / `theme_active_<client>.txt`）；
 本文件只验证**缺省端（app）**的既有行为，按端隔离与旧数据迁移在 `test_theme_slots.py`。
 """
 import os

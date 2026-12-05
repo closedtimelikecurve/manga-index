@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""migrations/ —— 文库整理脚本（migrate.py）的实现包（3.6.78 从单体拆出）。
+"""migrations/ —— 文库整理脚本（migrate.py）的实现包（从单体拆出）。
 
     base.py      常量 / APP_DIR / 共享工具（ask、unique_path、learn_registry…）
     migrator.py  模式一：1区 → 社团目录的执行器
