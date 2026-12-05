@@ -111,3 +111,13 @@ config.json
 *.mutbak
 mutate.lock
 ilD/
+
+# ===== 安装包构建产物（installer/）=====
+# runtime\ 是 223 MB 的随包解释器（installer/prepare_runtime.py 可一条命令重建），
+# 二进制不该进库；stage\ 是铺好的载荷、out\ 是 ISCC 产物、.cache\ 是下载的
+# wheel 与 embeddable zip —— 都是可重建的中间物。
+runtime/
+installer/stage/
+installer/out/
+installer/.cache/
+installer/vars.iss

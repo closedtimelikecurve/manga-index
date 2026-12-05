@@ -1998,7 +1998,7 @@ APP `CircleSortBar`/`sortCircles`/`AppState` 存量偏好（`size` 回落 `updat
 
 **用户要求**：「已经在目录内建了个公共仓库，准备投放到 GitHub，你来视察一下有没有能改进的大地方。」
 
-视察覆盖两棵树：私有主线 `D:\<文库根>\_app` 与公开发行树 `D:\<文库根>-public\_app`。结论分四类。
+视察覆盖两棵树：私有主线 `D:\<文库根>\_app` 与公开发行树 `<公开树>\_app`。结论分四类。
 
 ### 一、凭据：`.gitignore` 漏了 `config.json`（根因）
 

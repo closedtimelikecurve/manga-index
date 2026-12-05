@@ -30,6 +30,49 @@
 > 归档原因见 `docs/optimization-plan-2026-11-03.md`，
 > **写日志力求简洁**见 `docs/engineering-discipline.md` §4.12。
 
+## 2026-12-05 · 面板 3.10.0 / APP 3.9.17（未变）/ API 1 · Windows 安装包：解释器与依赖随身带（DeepSeek-V4.1-Flash）
+
+- **装完就能用，不再要求用户先装 Python**：`desktop/rt.py` 加 `RUNTIME_DIR_NAME = "runtime"`
+  与 `_bundled_python()`，`find_python()` 的冻结态分支改成「随包 → PATH → 常见安装位」。
+  随包优先的理由是版本可复现：用户机上那个可能是 3.8，直接崩。**只要 `python.exe` 不要
+  `pythonw.exe`**——`procs._spawn` 已把子进程 stdout/stderr 接到 `_logs/panel_<port>.out.log`
+  并用 `CREATE_NO_WINDOW`，`pythonw.exe` 无控制台写 stdout 会抛 `OSError` 反而丢日志。
+- **`runtime/` 是构建产物、不入库**：`installer/prepare_runtime.py` 从 python.org 下
+  embeddable 3.13.7 + 29 个 win_amd64 wheel 重建（`_pth` 只留 `python313.zip` / `.` /
+  `Lib\site-packages`，**故意不写 `import site`**，否则会把 `%APPDATA%\Python` 拉进
+  `sys.path` 污染）。`_pth` 一旦存在就不把脚本目录放进 `sys.path`，所以服务照旧靠
+  `PYTHONPATH`/启动器补路径，不能用 `runtime\python.exe app.py` 直跑。补 `msvcp140.dll` /
+  `msvcp140_1.dll`，删 `__pycache__` 与 `opencv_videoio_ffmpeg*`（本仓库只用 `imdecode` /
+  `matchTemplate`，不碰 videoio），223 MB。
+- **rarfile 的工具链也随之包内自带**：`panel/deps.py` 加 `_point_rarfile_to_bundled_unrar()`
+  与模块级 `BUNDLED_UNRAR`，把 `rarfile.UNRAR_TOOL` 指到 `runtime\UnRAR.exe`。`rarfile` 的
+  `tool_setup()` 是运行期用 `globals()[cmdline[0]]` 取工具名，赋模块变量即生效；`UnRAR.exe`
+  `-inul -?` 返回 0 才满足它的 `check()`。此前 `requirements.txt` 注释要求用户自己装 WinRAR
+  并把 unrar 加进 PATH，现在不用了。
+- **安装包装到 `{app}\_app\`，文库根就是 `{app}`**：`shellenv.app_root()` 冻结态取
+  `dirname(sys.argv[0])`，而 `common.DEFAULT_LIB_ROOT` 是 `APP_DIR` 的上级——这样 exe、
+  `app.py`、`VERSION`、`runtime\` 全在同一层，`DEFAULT_LIB_ROOT` 自动成立，用户把作品放进
+  `<安装目录>\<社团名>\` 即可，不必改 config。`PrivilegesRequired=lowest`（面板要往
+  `_app\` 写 `config.json` / `meta.db` / `_logs`，装进 Program Files 写不进去），`/ALLUSERS`
+  可覆盖。
+- **依赖检测而不是把 281 MB 塞进去**：`MicrosoftEdgeWebView2Setup.exe` 是 Evergreen 引导器
+  （VersionInfo 写着 `Microsoft Edge Update Setup`，全文件扫不到 cab/zip/7z 载荷），装完还要
+  联网。改为 `[Code]` 里查 `HKLM\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-…}`
+  的 `pv`（本机 158.0.4370.61 在这一处，HKCU 与 x64 节点都是空的），缺了才提示。
+- **`runtime/` `installer/` 进质量闸门的 `SKIP_DIRS`**：里面有 numpy/onnxruntime/protobuf 的
+  第三方源码，按本仓库纪律去量它们等于每次重建都要改别人的库。只跳过这两棵，口径没放宽。
+- 一条龙 `python installer\build.py`：staging（`git ls-files` 只发跟踪文件，252 文件 6.1 MB，
+  剔掉 `config.json` / `meta.db*` / `pending_*` / `_state` 等运行时产物）+ runtime + APK →
+  `ISCC` → `installer\out\Index-Setup-3.10.0.exe`（95 MB，lzma2/max 固实）。
+  `installer/vars.iss` 必须 UTF-8 **带 BOM**，否则预处理器按 ANSI 读，中文乱码且版本号被解析成
+  路径形状。
+
+验证：`installer\out\Index-Setup-3.10.0.exe` 静默装到干净目录 exit 0（264.8 MB），装好的
+`_app\runtime\python.exe app.py --port 8812` 返回 HTTP 200；`procs._spawn` 的精确参数
+（`--host 127.0.0.1 --no-browser --port 8765`）手跑打印「已启动 / pillow: 已安装 /
+rarfile: 已安装 / 扫描完成」；双击装好的 `Index Desktop.exe` 起窗口「Index Desktop · 控制台」。
+pytest 全绿（2585 passed + 2 项已修）；quality_gate 521 文件 0 违规。
+
 ## 2026-12-05 · 面板 3.9.50（未变）/ APP 3.9.17（未变）/ API 1 · 公开快照工具与公开版测试的口径补齐（DeepSeek-V4.1-Flash）
 
 - **本机家目录的用户名也在漏**：`C:\Users\<用户>` 在 `REPLACEMENTS` 里同样只有双反斜杠一条，

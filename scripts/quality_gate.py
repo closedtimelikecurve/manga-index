@@ -54,7 +54,7 @@ def _kt_functions(src):
 # 只跳过构建产物与工具链，源码在 android/app/src 下照常扫描。
 SKIP_DIRS = {"build", "toolchain", ".gradle", ".idea", "build-tools", "dist",
              "__pycache__", ".git", "backups", "app_releases", "node_modules",
-             ".pytest_cache"}
+             ".pytest_cache", "runtime"}
 SKIP_PREFIX = ("_", ".")          # _cache / _logs / _state / _inbox 等运行时目录
 
 # 新标准：物理行 800 / 有效代码行 400。

@@ -47,8 +47,40 @@ REMOTE_PORT = 8766
 """远程服务专用端口（独立进程，与本地并行互不影响）。"""
 
 
+RUNTIME_DIR_NAME = "runtime"
+"""安装包随身解释器的目录名（位于 `APP_DIR` 下，即 `runtime\\python.exe`）。
+
+## 为什么要有这一条（安装包，2026-12-05）
+
+打包版此前的唯一解释器来源是**系统** PATH：`Index Desktop.exe` 装好了，用户机上
+没有 Python 3 就整个面板起不来，报「未检测到系统 Python」。安装包既然把依赖也塞进去，
+就必须自带解释器；`find_python` 不认它，那份解释器就只是一个占空间的目录。
+
+## 为什么排在 PATH 之前
+
+随包解释器与 `Lib\\site-packages` 里那一套 wheel 是**同一次构建、同一批版本**，它跑
+`app.py` 的行为是可复现的；用户机上那个 Python 是未知版本——可能是 3.8（`match`
+语法直接崩）、可能是 3.13 但没装 pillow。先试自己带的，才叫"安装包"。
+
+顺序仍是"随包 → PATH → 常见安装位"，不是"只认随包"：源码态的开发者机上没有
+`runtime\\` 目录，这条路自己让开；打包版万一被用户删了 `runtime\\`，也还能退回系统
+Python，而不是整机报废。
+"""
+
+
+def _bundled_python():
+    """随包解释器路径；不存在返回 None（源码态永远是 None）。
+
+    只要 `python.exe`：`pythonw.exe` 在这里不能用——`procs._spawn` 已经把子进程的
+    stdout/stderr 接到 `_logs/panel_<port>.out.log` 并用 `CREATE_NO_WINDOW` 隐藏窗口，
+    而 `pythonw.exe` 没有控制台、写 stdout 会直接抛 `OSError`，那反而把日志弄丢。
+    """
+    p = os.path.join(APP_DIR, RUNTIME_DIR_NAME, "python.exe")
+    return p if os.path.exists(p) else None
+
+
 def find_python():
-    """找一个能跑 `app.py` 的 Python：源码态就是自己，冻结态去 PATH / 常见安装位找。
+    """找一个能跑 `app.py` 的 Python：源码态就是自己，冻结态优先随包解释器再退系统。
 
     冻结态下 `sys.executable` 是 `Index Desktop.exe`（不是解释器），拿它起子进程会把
     壳自己再开一遍。找不到返回 None——`procs._spawn` 会把"未检测到系统 Python"
@@ -56,6 +88,9 @@ def find_python():
     """
     if not FROZEN:
         return sys.executable
+    bundled = _bundled_python()
+    if bundled:
+        return bundled
     for name in ("pythonw.exe", "python.exe"):
         p = shutil.which(name)
         if p:
