@@ -149,13 +149,47 @@ begin
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
-var
-  p: String;
 begin
   if CurStep = ssPostInstall then
-  begin
     // 文库根提示：装完把社团目录放进 {app} 即可，无需改配置
-    p := ExpandConstant('{app}');
-    Log('文库根 = ' + p);
+    Log('文库根 = ' + ExpandConstant('{app}'));
+end;
+
+{ 卸载时扫掉运行期生成的 __pycache__。
+
+  为什么不能只靠 [UninstallDelete]：那里的条目是**字面路径**，而字节码缓存在
+  runtime\Lib\site-packages\ 下几十个层级里各有一份（首次运行 Python 自己写的，
+  安装器并不知道这些文件）。实测卸载后残留 147 个 .pyc，目录树也就删不干净。
+  这里做一次递归清扫：遇到 __pycache__ 整个删，其它目录继续往下走。 }
+procedure DelPycache(const Dir: String);
+var
+  FindRec: TFindRec;
+  Path: String;
+begin
+  if not FindFirst(Dir + '\*', FindRec) then
+    Exit;
+  try
+    repeat
+      if (FindRec.Name <> '.') and (FindRec.Name <> '..') and
+         ((FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0) then
+      begin
+        Path := Dir + '\' + FindRec.Name;
+        if CompareText(FindRec.Name, '__pycache__') = 0 then
+          DelTree(Path, True, True, True)
+        else
+          DelPycache(Path);
+      end;
+    until not FindNext(FindRec);
+  finally
+    FindClose(FindRec);
+  end;
+end;
+
+procedure CurUninstallStepChanged(CurStep: TUninstallStep);
+begin
+  if CurStep = usPostUninstall then
+  begin
+    DelTree(ExpandConstant('{app}\_app\runtime'), True, True, True);
+    DelPycache(ExpandConstant('{app}\_app'));
   end;
 end;
