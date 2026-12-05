@@ -1,4 +1,4 @@
-﻿# 更新日志（CHANGELOG）
+# 更新日志（CHANGELOG）
 
 本项目由多个 agent 协作维护。**任何结构性/行为性改动都必须在此追加条目**，格式：日期 + 改动者 + 分类列表。
 
@@ -29,6 +29,26 @@
 > （≈1.2 万 token），更早的按月落归档（工具 `scripts/changelog_tool.py`）。
 > 归档原因见 `docs/optimization-plan-2026-11-03.md`，
 > **写日志力求简洁**见 `docs/engineering-discipline.md` §4.12。
+
+## 2026-12-05 · 面板 3.9.50（未变）/ APP 3.9.17（未变）/ API 1 · 公开快照工具与公开版测试的口径补齐（DeepSeek-V4.1-Flash）
+
+- **脱敏规则漏了两种书写**：`REPLACEMENTS` 里文库根只有 `D:\<文库根>` / `D:\\<文库根>` 两条字面
+  替换，既区分大小写又只认反斜杠，于是源码/测试里 `os.path` 风格常写的 `D:/<文库根>` 与小写
+  盘符 `d:\<文库根>` 全都原样进了公开树，而 `_scan` 的私人路径规则同样只认反斜杠形状——**漏了
+  还被自己放过**（首次整树同步时 12 个文件带着真实文库根推上去了才被发现）。改成一条正则
+  `([dD]:)(\\{1,4}|/)(index)(?![_A-Za-z0-9])`：保留盘符大小写与反斜杠个数（转义后必须仍是
+  合法字面量）、只换 `index` 这一段；后视排除 `D:/index_outer`（产品默认外部库路径，config
+  的 `extlib_root`，属公开设计）与 `D:\index_public`。`_scan` 的规则同步收口。
+- **剔除清单跟不上 3.7~3.9 的新文件**：快照里 17 个 `*_guards.py` 测试族（依赖 wnacg/nh/eh
+  适配）在 collect 阶段就 `ImportError`，另有 `crawlers/eh_archive.py` / `eh_vpn.py` /
+  `work_source_log.py` 三个 E 站配套件**没被剔除**、直接进了公开树。全部补进 `EXCLUDE`，
+  快照从「17 collection error + 3 个不该有的模块」变成可自测的干净树。
+- **公开版跑不了全量测试的真正原因不是代码**：`conftest.py` 加 `pick_site` fixture——人工
+  换源用例打的是 `site="wnacg"` 的桩，而公开版只随附 JM 直连，服务层
+  `services/crawl_probe_sites.py:site_available()` 本来就会挡；缺适配时 `skip` 而不是失败。
+  `test_extlib_refetch.py` 4 例、`test_extlib_sidecar.py` 2 例改用它。
+
+验证：pytest 2587 passed；quality_gate 通过
 
 ## 2026-12-05 · 面板 3.9.50 / APP 3.9.17（未变）/ API 1 · 停用旧启动器与浏览器前端：桌面壳成为唯一入口（DeepSeek-V4.1-Flash）
 - **旧 tkinter 启动面板整份删除**：`index_launcher.py` / `launcher_core.py` / `launcher_proc.py`
