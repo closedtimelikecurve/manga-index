@@ -5,6 +5,37 @@
 
 安装包与安卓安装文件都在 [Releases](https://github.com/closedtimelikecurve/manga-index/releases) 页。
 
+## 2026-12-07 · 面板 3.10.1 / APP 3.9.19 / API 1 · APP 更新检查改读 GitHub Releases（DeepSeek-V4.1-Flash）
+
+- **更新检查回来了，但只问 GitHub。** 3.9.18 连"检查有没有新版"一起删了——那轮的理由是
+  面板不再派发 APK，可"有没有新版"这件事本身与面板无关。新增 `AppUpdate.kt`：拉
+  `https://api.github.com/repos/closedtimelikecurve/manga-index/releases`，在**非草稿/非预发布**
+  release 的 assets 里按契约 `Index-v<versionName>-<versionCode>.apk` 取 versionCode 最大者，
+  与本机 `longVersionCode` 比。**没有服务器地址也能查**，面板不参与。
+- **不复用 `Api.req()`。** 那条通路会附上 `X-Token`（面板访问令牌），更新检查打的是
+  github.com，没有任何理由把令牌发给第三方；另起请求并显式带 `User-Agent`（GitHub API
+  强制要求，OkHttp 默认不发，漏了直接 403，用户只看到"检查更新失败"）。
+- **两个入口两种口径**：启动时静默查一次（`LaunchedEffect(Unit) { s.checkAppUpdate() }`，
+  失败不打扰），设置页「检查更新」走 `force=true`——无视「暂不更新」且**一定有反馈**
+  （有新版/已最新/查不到/失败都给一句话）。「暂不更新」记 `dismissed_apk`，只压自动检查。
+- **下载期间弹窗不关。** 旧版先把 `updateInfo` 清空再下载，那句「下载中…」用户从来没见过；
+  现在弹窗保持打开、确认按钮置灰，装完或失败才收起。APK 落 `cacheDir/update.apk`
+  （`file_paths.xml` 只暴露 cache），FileProvider 拉起系统安装器，每步仍由用户点。
+- **`VersionCheckRow` 搬到 `AppSheets.kt`**：`MainActivity.kt` 已顶到 F005 的 500 行有效代码上限，
+  而那一行含完整 Row/边框/点击区。更新弹窗挂在 `App()` 的**早退分支之外**——按钮在设置页里点，
+  弹窗若只在主界面挂载就永远不出现。
+- **i18n 第 30 批**（`StringsExtra29.kt`，7 语）：`GitHub 上没有找到安装包`、
+  ` · GitHub %1(%2)`、`检测到新版本（%1 MB），当前版本较旧，是否现在下载并安装？`；
+  「发现新版本 v%1」「立即更新」「暂不更新」「下载中…」「更新失败：%1」等原样复用旧 key。
+- **守卫改写**：`tests/test_app_source_guards.py` 原断言 `"AppUpdateDialog" not in main` 与整段
+  `app-version` 禁令，换成分层两条——`test_compat_check_runs_on_start_and_on_reconnect` 继续钉
+  兼容性检查三条路，新增 `test_app_update_checks_github_releases_only` 钉"只读 GitHub"
+  （`api.github.com` / `browser_download_url` / `pickLatestApk` 都在，且五个网络层文件里
+  不许再出现 `app-version`）。
+- **验证**：`pytest tests/test_app_source_guards.py tests/test_app_i18n_coverage.py` 18 passed；
+  `quality_gate` 523 文件通过（LAYERS 30 / 磁盘定义 30）；`gate_android_contracts` 端点 57 /
+  字段 182 零漂移。
+
 ## 2026-12-05 · 面板 3.10.1 / APP 3.9.18 / API 1 · 开发环境不随包不公开、APK 改为独立发布（DeepSeek-V4.1-Flash）
 
 - **面板不再做 APK 派发。** `/api/app-version` 与 `/app-releases/<name>` 两条免令牌路由、

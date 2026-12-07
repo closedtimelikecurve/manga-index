@@ -446,3 +446,43 @@ internal fun AppCompatDialog(s: AppState) {
             confirmButton = { TextButton(onClick = { s.compatMsg = "" }) { Text(AppI18n.s("知道了")) } })
     }
 }
+
+/** 新版提示（3.9.19）。文案不再说"服务器派发"——安装包来自 GitHub Releases。
+ *
+ *  下载期间弹窗**保持打开**（正文变「下载中…」，确认按钮置灰），装完或失败才收起。 */
+@Composable
+internal fun AppUpdateDialog(s: AppState) {
+    val a = AppUpdate.info ?: return
+    val busy = AppUpdate.msg.isNotEmpty()
+    AlertDialog(onDismissRequest = { if (!busy) AppUpdate.info = null },
+        title = { Text(AppI18n.sf("发现新版本 v%1", a.versionName)) },
+        text = {
+            Text(if (busy) AppUpdate.msg
+                 else AppI18n.sf("检测到新版本（%1 MB），当前版本较旧，是否现在下载并安装？", a.size / 1048576))
+        },
+        confirmButton = {
+            TextButton(enabled = !busy, onClick = { s.installApk(a) }) { Text(AppI18n.s("立即更新")) }
+        },
+        dismissButton = {
+            if (!busy) TextButton(onClick = { s.dismissApk(a) }) { Text(AppI18n.s("暂不更新")) }
+        })
+}
+
+/** 设置页底部的版本行 + 手动「检查更新」（3.9.19 恢复；来源改为 GitHub Releases）。
+ *
+ *  3.9.18 连按钮一起删过，理由是"面板不再派发 APK"——但"查有没有新版"本身仍然成立，
+ *  只是它现在问 GitHub，与本机连没连上服务器无关。放 AppSheets 而不是 MainActivity：
+ *  后者已顶到 F005 的 500 行有效代码上限。 */
+@Composable
+internal fun VersionCheckRow(versionLabel: String, onCheckUpdate: () -> Unit) {
+    Spacer(Modifier.height(16.dp))
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(AppI18n.s("当前版本") + " $versionLabel", color = MUTED, fontSize = 12.sp,
+            modifier = Modifier.weight(1f))
+        Text(AppI18n.s("检查更新"), color = ACCENT2, fontSize = 12.5.sp,
+            modifier = Modifier.clip(RoundedCornerShape(999.dp))
+                .border(1.dp, ACCENT2, RoundedCornerShape(999.dp))
+                .clickable { onCheckUpdate() }
+                .padding(horizontal = 12.dp, vertical = 6.dp))
+    }
+}

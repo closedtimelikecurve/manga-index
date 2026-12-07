@@ -58,6 +58,7 @@ object AppI18n {
         I18N_EXTRA26,
         I18N_EXTRA27,
         I18N_EXTRA28,
+        I18N_EXTRA29,
     )
 
     /** 简中原文 → 当前语言译文（缺译/空译回退原文）。组合期调用可自动重组。
